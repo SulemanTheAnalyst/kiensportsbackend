@@ -120,7 +120,8 @@ run('Coupons (integration)', () => {
     const res = await agent.post('/api/v1/orders').set('Authorization', 'Bearer ' + cust.token).send({
       email: cust.email,
       address: { firstName: 'Cust', lastName: 'Test', line1: '1 Test St', city: 'Bengaluru', state: 'Karnataka', pincode: '560001', phone: '9876543210' },
-      paymentMethod: method,
+      paymentMode: method === 'COD' ? 'COD' : 'PREPAID',
+      paymentMethod: method === 'COD' ? 'UPI' : method,
       ...(couponCode ? { couponCode } : {}),
     });
     return { res, agent };
@@ -367,8 +368,8 @@ run('Coupons (integration)', () => {
     expect(order.couponCode).toBe(c.body.data.code);
     expect(order.discountPaise).toBe(19990);
     expect(order.subtotalPaise).toBe(199900);
-    expect(order.totalPaise).toBe(199900 - 19990); // discount + shipping
-    expect(order.paymentStatus).toBe('COD_PENDING');
+    expect(order.totalPaise).toBe(199900 - 19990 + 10000); // Discount applied + Rs 100 COD charge; free shipping
+    expect(order.paymentStatus).toBe('PENDING'); // Deposit payment has not yet been verified
 
     // Usage consumed exactly once by the reservation.
     const couponRow = await prisma.coupon.findUniqueOrThrow({ where: { id: c.body.data.id } });

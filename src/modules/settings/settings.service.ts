@@ -211,12 +211,13 @@ export const saveSettings = async (
 
 // ---- Derived helpers used across the backend ----
 
-// The shipping rule the backend ENFORCES (cart, quote, checkout, coupons).
+// KIEN launch policy: shipping is free on every order.
+// Legacy shipping settings are retained for compatibility but do not
+// affect checkout calculations.
 export const getShippingRule = async (): Promise<ShippingRule> => {
-  const { checkout } = await getSettings();
   return {
-    flatShippingPaise: Math.max(0, Math.round(checkout.flatShippingRupees * 100)),
-    freeShippingThresholdPaise: Math.max(0, Math.round(checkout.freeShippingThresholdRupees * 100)),
+    flatShippingPaise: 0,
+    freeShippingThresholdPaise: 0,
   };
 };
 

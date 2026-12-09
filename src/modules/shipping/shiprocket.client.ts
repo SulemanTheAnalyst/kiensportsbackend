@@ -155,15 +155,19 @@ export const shiprocketRequest = async <T>(
 export const checkShiprocketServiceability = async (params: {
   deliveryPincode: string;
   cod: boolean;
+  weightKg: number;
+  lengthCm: number;
+  breadthCm: number;
+  heightCm: number;
 }) => {
   const query = new URLSearchParams({
     pickup_postcode: env.SHIPROCKET_PICKUP_PINCODE,
     delivery_postcode: params.deliveryPincode,
     cod: params.cod ? "1" : "0",
-    weight: String(env.SHIPROCKET_PACKAGE_WEIGHT),
-    length: String(env.SHIPROCKET_PACKAGE_LENGTH),
-    breadth: String(env.SHIPROCKET_PACKAGE_BREADTH),
-    height: String(env.SHIPROCKET_PACKAGE_HEIGHT),
+    weight: String(params.weightKg),
+    length: String(params.lengthCm),
+    breadth: String(params.breadthCm),
+    height: String(params.heightCm),
   });
 
   return shiprocketRequest<unknown>(

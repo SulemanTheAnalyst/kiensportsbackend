@@ -15,6 +15,8 @@ import { recordBusinessEvent, orderNotificationPayload } from '../notifications/
 import { releaseCouponRedemptionInTx } from '../coupon/coupon.service';
 import { getSettings } from '../settings/settings.service';
 import { sendEmailBackground } from '../email/email.service';
+import { paymentService } from '../payment/payment.service';
+import { logger } from '../../lib/logger';
 
 // All admin routes require an authenticated user with the ADMIN role
 // (enforced below with requireRole) and mutations are audit-logged.
@@ -56,6 +58,9 @@ const productBodySchema = z.object({
   isBestSeller: z.boolean().default(false),
   dimensions: z.string().max(120).optional().nullable(),
   weightGrams: z.number().int().positive().optional().nullable(),
+  lengthCm: z.number().positive().max(1000).optional().nullable(),
+  widthCm: z.number().positive().max(1000).optional().nullable(),
+  heightCm: z.number().positive().max(1000).optional().nullable(),
   capacity: z.string().max(60).optional().nullable(),
   materials: z.array(z.string().max(120)).default([]),
   tags: z.array(z.string().max(40)).default([]),
@@ -147,6 +152,9 @@ adminRouter.post(
           isBestSeller: body.isBestSeller,
           dimensions: body.dimensions ?? null,
           weightGrams: body.weightGrams ?? null,
+          lengthCm: body.lengthCm ?? null,
+          widthCm: body.widthCm ?? null,
+          heightCm: body.heightCm ?? null,
           capacity: body.capacity ?? null,
           materials: body.materials,
           tags: body.tags.map((t) => t.toLowerCase()),
@@ -238,6 +246,9 @@ adminRouter.patch(
     if (body.isBestSeller !== undefined) data.isBestSeller = body.isBestSeller;
     if (body.dimensions !== undefined) data.dimensions = body.dimensions ?? null;
     if (body.weightGrams !== undefined) data.weightGrams = body.weightGrams ?? null;
+    if (body.lengthCm !== undefined) data.lengthCm = body.lengthCm ?? null;
+    if (body.widthCm !== undefined) data.widthCm = body.widthCm ?? null;
+    if (body.heightCm !== undefined) data.heightCm = body.heightCm ?? null;
     if (body.capacity !== undefined) data.capacity = body.capacity ?? null;
     if (body.materials !== undefined) data.materials = body.materials;
     if (body.tags !== undefined) data.tags = body.tags.map((t) => t.toLowerCase());
@@ -490,12 +501,12 @@ adminRouter.post(
     if (['CANCELLED', 'DELIVERED', 'RETURNED'].includes(order.status)) {
       throw badRequest('Order is ' + order.status + ' and can no longer be transitioned. Cancelled or completed orders are not eligible for fulfilment.');
     }
-    const isCod = order.payments.some((p) => p.method === 'COD');
+    const isCod = order.paymentMode === 'COD';
     // An unpaid prepaid attempt is not a business order yet: only CANCELLED is
     // available. Payment confirmation comes exclusively from the verified
     // provider webhook - never from the admin panel.
     if (order.status === 'PENDING_PAYMENT' && to !== 'CANCELLED') {
-      throw badRequest('This prepaid order is still awaiting payment and is not a confirmed order yet. Only CANCELLED is allowed until the payment is verified by the payment gateway webhook.');
+      throw badRequest('This order is awaiting online payment verification. Only CANCELLED is allowed until the payment gateway verifies the payment.');
     }
     // Fulfilment guard with distinct COD and prepaid policies:
     // - prepaid must be PAID (verified payment) before fulfilment;
@@ -513,15 +524,47 @@ adminRouter.post(
       }
       throw badRequest('A prepaid order cannot be fulfilled before its payment is verified. This order is ' + order.paymentStatus + ' (' + order.status + '); only CANCELLED is available right now.');
     }
+
+    let refundId: string | null = null;
+
     const updated = await prisma.$transaction(async (tx) => {
-      const o = await tx.order.update({ where: { id: order.id }, data: { status: to } });
+      await tx.$queryRaw`
+        SELECT id FROM "Order"
+        WHERE id = ${order.id}
+        FOR UPDATE
+      `;
+
+      const fresh = await tx.order.findUniqueOrThrow({
+        where: { id: order.id },
+        include: {
+          items: true,
+          payments: true,
+        },
+      });
+
+      if (['CANCELLED', 'DELIVERED', 'RETURNED'].includes(fresh.status)) {
+        throw badRequest('Order is already in a terminal state.');
+      }
+
+      if (fresh.status !== order.status) {
+        throw badRequest('Order status changed. Refresh and try again.');
+      }
+
+      if (to === 'CANCELLED' && fresh.paymentStatus === 'PAID') {
+        throw badRequest('A paid order requires the appropriate refund process before cancellation.');
+      }
+
+      const o = await tx.order.update({
+        where: { id: fresh.id },
+        data: { status: to },
+      });
       await tx.orderStatusEvent.create({
         data: { orderId: order.id, fromStatus: order.status, toStatus: to, note: req.body.note, actorId: req.user!.sub },
       });
       // Cancellation releases reserved/sold stock.
       if (to === 'CANCELLED') {
         const paid = o.paymentStatus === 'PAID';
-        for (const item of order.items) {
+        for (const item of fresh.items) {
           if (!item.variantId) continue;
           await tx.inventory.update({
             where: { variantId: item.variantId },
@@ -533,26 +576,80 @@ adminRouter.post(
             data: { variantId: item.variantId, deltaQty: item.quantity, type: 'RELEASE', reference: o.orderNumber, actorId: req.user!.sub },
           });
         }
+        if (fresh.paymentMode === 'COD') {
+          const capturedDeposit = fresh.payments.find(
+            (payment) =>
+              payment.purpose === 'COD_DEPOSIT' &&
+              payment.status === 'CAPTURED' &&
+              payment.webhookVerifiedAt !== null,
+          );
+
+          if (capturedDeposit) {
+            if (
+              !capturedDeposit.providerPaymentId ||
+              capturedDeposit.amountPaise !== fresh.codDepositPaise
+            ) {
+              throw badRequest(
+                'Captured COD deposit is missing valid payment details. Cancellation cannot proceed.',
+              );
+            }
+
+            const refund = await tx.paymentRefund.create({
+              data: {
+                paymentId: capturedDeposit.id,
+                provider: capturedDeposit.provider,
+                idempotencyKey: `cod-deposit-refund-${capturedDeposit.id}`,
+                amountPaise: capturedDeposit.amountPaise,
+                status: 'INITIATED',
+              },
+            });
+
+            refundId = refund.id;
+          }
+        }
         // Cancellation also releases any coupon redemption reserved by this
         // order so the coupon's usage count reflects reality.
         await releaseCouponRedemptionInTx(tx, order.id, 'Order cancelled by admin');
       }
       return o;
     });
+          let refundResult: { status: string } | null = null;
+
+      if (refundId) {
+        try {
+          refundResult = await paymentService.processRefund(refundId);
+        } catch (error) {
+          logger.error(
+            {
+              refundId,
+              error: error instanceof Error ? error.message : 'Unknown error',
+            },
+            'COD deposit refund processing failed after order cancellation',
+          );
+
+          refundResult = { status: 'ERROR' };
+        }
+      }
     await audit(req.user!.sub, 'ORDER_STATUS_CHANGED', 'Order', order.id, { from: order.status, to }, req.ip);
     // Best-effort customer notifications AFTER the transaction committed.
-    // Idempotent via event markers. (No CONFIRMED notification here: COD
-    // orders are confirmed at creation in order.service and prepaid orders
-    // are confirmed exclusively by the verified webhook.)
+    // No confirmation notification here. COD orders are confirmed only
+    // after the refundable deposit is verified. Prepaid orders are confirmed
+    // exclusively by the verified payment webhook.
     if (to === 'SHIPPED') notifyOrderShipped(updated.orderNumber);
     if (to === 'CANCELLED') notifyOrderCancelled(updated.orderNumber);
-    res.json({ data: { orderNumber: updated.orderNumber, status: updated.status } });
+    res.json({
+  data: {
+    orderNumber: updated.orderNumber,
+    status: updated.status,
+    refundStatus: refundResult?.status ?? null,
+  },
+});
   },
 );
 
-// COD payment collection - the ONLY way a COD order becomes PAID. Converts
-// the inventory reservation into a sale at collection time and records the
-// reconciliation for the audit trail. Idempotently refuses double collection.
+// No confirmation notification here. COD orders are confirmed only
+// after the refundable deposit is verified. Prepaid orders are confirmed
+// exclusively by the verified payment webhook.
 adminRouter.post(
   '/orders/:orderNumber/collect-cod',
   validate({
@@ -564,55 +661,169 @@ adminRouter.post(
       where: { orderNumber: String(req.params.orderNumber) },
       include: { items: true, payments: true },
     });
+
     if (!order) throw notFound('Order not found');
-    if (!order.payments.some((p) => p.method === 'COD')) {
-      throw badRequest('Not a COD order - use the regular payment/refund workflows.');
+
+    if (order.paymentMode !== 'COD') {
+      throw badRequest('This is not a COD order.');
     }
-    if (order.status === 'CANCELLED') throw badRequest('A cancelled order cannot record a COD collection.');
-    if (order.paymentStatus === 'PAID') throw badRequest('COD payment has already been recorded as collected.');
+
+    if (order.status === 'CANCELLED') {
+      throw badRequest('A cancelled order cannot record COD collection.');
+    }
+
+    if (order.paymentStatus === 'PAID') {
+      throw badRequest('COD payment has already been collected.');
+    }
+
+    if (order.paymentStatus !== 'COD_PENDING') {
+      throw badRequest('COD deposit has not been successfully verified.');
+    }
+
+    const depositCaptured = order.payments.some(
+      (payment) =>
+        payment.purpose === 'COD_DEPOSIT' &&
+        payment.status === 'CAPTURED' &&
+        payment.webhookVerifiedAt !== null,
+    );
+
+    if (!depositCaptured) {
+      throw badRequest('The refundable COD deposit must be captured before collection.');
+    }
+
+    if (order.codBalancePaise <= 0) {
+      throw badRequest('Invalid COD outstanding balance.');
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
-      // Lock so a concurrent webhook/cancellation cannot interleave.
-      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${order.id} FOR UPDATE`;
+      // Prevent concurrent collection or cancellation.
+      await tx.$queryRaw`
+        SELECT id FROM "Order"
+        WHERE id = ${order.id}
+        FOR UPDATE
+      `;
+
       const fresh = await tx.order.findUniqueOrThrow({
         where: { id: order.id },
-        include: { items: true, payments: true },
+        include: {
+          items: true,
+          payments: true,
+          codCollection: true,
+        },
       });
-      if (fresh.paymentStatus === 'PAID') throw badRequest('COD payment has already been recorded as collected.');
-      const o = await tx.order.update({ where: { id: order.id }, data: { paymentStatus: 'PAID' } });
-      await tx.payment.updateMany({
-        where: { orderId: order.id, method: 'COD', status: 'COD_PENDING' },
-        data: { status: 'COD_COLLECTED' },
+
+      if (fresh.paymentMode !== 'COD') {
+        throw badRequest('This is not a COD order.');
+      }
+
+      if (fresh.paymentStatus !== 'COD_PENDING') {
+        throw badRequest('COD payment has already been collected or is not eligible.');
+      }
+
+      if (fresh.codCollection) {
+        throw badRequest('A COD collection record already exists.');
+      }
+
+      const freshDepositCaptured = fresh.payments.some(
+        (payment) =>
+          payment.purpose === 'COD_DEPOSIT' &&
+          payment.status === 'CAPTURED' &&
+          payment.webhookVerifiedAt !== null,
+      );
+
+      if (!freshDepositCaptured) {
+        throw badRequest('COD deposit verification is missing.');
+      }
+
+      const collectionAmountPaise = fresh.codBalancePaise;
+
+      if (collectionAmountPaise <= 0) {
+        throw badRequest('Invalid COD outstanding balance.');
+      }
+
+      // Record the actual outstanding cash collected.
+      await tx.codCollection.create({
+        data: {
+          orderId: fresh.id,
+          amountPaise: collectionAmountPaise,
+          collectedBy: req.user!.sub,
+          note: req.body?.note ?? null,
+        },
       });
+
+      const o = await tx.order.update({
+        where: { id: fresh.id },
+        data: { paymentStatus: 'PAID' },
+      });
+
       await tx.orderStatusEvent.create({
         data: {
-          orderId: order.id,
+          orderId: fresh.id,
           fromStatus: fresh.status,
           toStatus: fresh.status,
-          note: 'COD payment collected' + (req.body?.note ? ' - ' + req.body.note : ''),
+          note:
+            `COD balance of ₹${paiseToRupees(collectionAmountPaise)} collected` +
+            (req.body?.note ? ` - ${req.body.note}` : ''),
           actorId: req.user!.sub,
         },
       });
-      // The reservation becomes a sale at collection time.
+
+      // Convert reserved inventory into sold inventory exactly once.
       for (const item of fresh.items) {
         if (!item.variantId) continue;
+
         await tx.inventory.update({
           where: { variantId: item.variantId },
-          data: { reservedQty: { decrement: item.quantity }, soldQty: { increment: item.quantity } },
+          data: {
+            reservedQty: { decrement: item.quantity },
+            soldQty: { increment: item.quantity },
+          },
         });
+
         await tx.inventoryMovement.create({
-          data: { variantId: item.variantId, deltaQty: item.quantity, type: 'SALE', reference: o.orderNumber, actorId: req.user!.sub },
+          data: {
+            variantId: item.variantId,
+            deltaQty: item.quantity,
+            type: 'SALE',
+            reference: o.orderNumber,
+            actorId: req.user!.sub,
+          },
         });
       }
-      return o;
+
+      return {
+        order: o,
+        amountPaise: collectionAmountPaise,
+      };
     });
-    await audit(req.user!.sub, 'COD_PAYMENT_COLLECTED', 'Order', order.id, { note: req.body?.note }, req.ip);
+
+    await audit(
+      req.user!.sub,
+      'COD_PAYMENT_COLLECTED',
+      'Order',
+      order.id,
+      { amountPaise: updated.amountPaise, note: req.body?.note },
+      req.ip,
+    );
+
     await recordBusinessEvent(
       'COD_COLLECTED',
       'COD_COLLECTED:' + order.id,
-      orderNotificationPayload({ ...order, paymentStatus: 'PAID' }, { reason: 'COD payment collected and reconciled' }),
+      orderNotificationPayload(
+        { ...order, paymentStatus: 'PAID' },
+        {
+          reason: `COD balance of ₹${paiseToRupees(updated.amountPaise)} collected and reconciled`,
+        },
+      ),
     );
-    res.json({ data: { orderNumber: updated.orderNumber, paymentStatus: 'PAID' } });
+
+    res.json({
+      data: {
+        orderNumber: updated.order.orderNumber,
+        paymentStatus: 'PAID',
+        collectedAmount: paiseToRupees(updated.amountPaise),
+      },
+    });
   },
 );
 

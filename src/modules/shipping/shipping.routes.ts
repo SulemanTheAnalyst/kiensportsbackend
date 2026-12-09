@@ -151,6 +151,57 @@ adminShippingRouter.patch(
   },
 );
 
+// Confirm the final packed parcel measurements before Shiprocket preparation.
+adminShippingRouter.patch(
+  "/shipments/:id/package",
+  validate({
+    params: z.object({ id: z.string().min(10).max(40) }),
+    body: z.object({
+      packagingWeightGrams: z.number().int().min(0).max(100000),
+      lengthCm: z.number().positive().max(1000),
+      widthCm: z.number().positive().max(1000),
+      heightCm: z.number().positive().max(1000),
+    }),
+  }),
+  async (req: Request, res: Response) => {
+    const { id } = req.params as { id: string };
+    const body = req.body as { packagingWeightGrams: number; lengthCm: number; widthCm: number; heightCm: number };
+    const shipment = await prisma.shipment.findUnique({
+      where: { id },
+      include: { order: { include: { items: true } } },
+    });
+    if (!shipment) throw notFound("Shipment not found");
+    if (shipment.provider && shipment.provider !== "SHIPROCKET") {
+      throw conflict("SHIPMENT_PROVIDER_MANAGED", "This shipment is managed by another shipping provider.");
+    }
+    const missingWeight = shipment.order.items.filter((item) => item.unitWeightGrams == null);
+    if (missingWeight.length) {
+      return res.status(409).json({
+        code: "PRODUCT_WEIGHT_MISSING",
+        message: "Add product weights to all products and create a new order before confirming parcel weight.",
+        items: missingWeight.map((item) => ({ productName: item.productName, sku: item.sku })),
+      });
+    }
+    const productWeightGrams = shipment.order.items.reduce(
+      (total, item) => total + (item.unitWeightGrams ?? 0) * item.quantity,
+      0,
+    );
+    const updated = await prisma.shipment.update({
+      where: { id },
+      data: {
+        productWeightGrams,
+        packagingWeightGrams: body.packagingWeightGrams,
+        weightGrams: productWeightGrams + body.packagingWeightGrams,
+        lengthCm: body.lengthCm,
+        widthCm: body.widthCm,
+        heightCm: body.heightCm,
+        packageVerifiedAt: new Date(),
+      },
+    });
+    res.json({ data: updated });
+  },
+);
+
 // Check Shiprocket courier availability and rates.
 adminShippingRouter.get(
   "/shipping/serviceability",
@@ -160,6 +211,10 @@ adminShippingRouter.get(
         .string()
         .regex(/^\d{6}$/, "Enter a valid 6-digit delivery PIN code"),
       cod: z.enum(["true", "false"]).default("false"),
+      weightKg: z.coerce.number().positive().max(100).optional(),
+      lengthCm: z.coerce.number().positive().max(1000).optional(),
+      breadthCm: z.coerce.number().positive().max(1000).optional(),
+      heightCm: z.coerce.number().positive().max(1000).optional(),
     }),
   }),
   async (req: Request, res: Response) => {
@@ -169,26 +224,25 @@ adminShippingRouter.get(
       });
     }
 
-    const { deliveryPincode, cod } = req.query as {
+    const { deliveryPincode, cod, weightKg, lengthCm, breadthCm, heightCm } = req.query as unknown as {
       deliveryPincode: string;
       cod: "true" | "false";
+      weightKg?: number; lengthCm?: number; breadthCm?: number; heightCm?: number;
     };
+    if (!weightKg || !lengthCm || !breadthCm || !heightCm) {
+      return res.status(400).json({
+        code: "PACKAGE_MEASUREMENTS_REQUIRED",
+        message: "Provide the actual packed parcel weight and dimensions. Default package measurements are not used.",
+      });
+    }
 
     const result = await checkShiprocketServiceability({
       deliveryPincode,
       cod: cod === "true",
+      weightKg, lengthCm, breadthCm, heightCm,
     });
 
-    res.json({
-      data: result,
-      package: {
-        weightKg: env.SHIPROCKET_PACKAGE_WEIGHT,
-        lengthCm: env.SHIPROCKET_PACKAGE_LENGTH,
-        breadthCm: env.SHIPROCKET_PACKAGE_BREADTH,
-        heightCm: env.SHIPROCKET_PACKAGE_HEIGHT,
-        provisional: true,
-      },
-    });
+    res.json({ data: result, package: { weightKg, lengthCm, breadthCm, heightCm } });
   },
 );
 

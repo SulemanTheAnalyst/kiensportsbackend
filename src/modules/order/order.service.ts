@@ -1,4 +1,11 @@
-import { OrderStatus, PaymentMethod, PaymentStatus, Prisma } from '@prisma/client';
+import {
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+  PaymentMode,
+  PaymentPurpose,
+  Prisma,
+} from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { notFound, forbidden, ApiError, badRequest } from '../../lib/errors';
 import { computeTotals, paiseToRupees, rupeesToPaise } from '../../lib/money';
@@ -44,7 +51,13 @@ export interface AddressInput {
 // 4. create the provider payment session
 export const createOrder = async (
   req: Request,
-  input: { email: string; address: AddressInput; method: PaymentMethod; couponCode?: string | null },
+  input: {
+  email: string;
+  address: AddressInput;
+  paymentMode: PaymentMode;
+  method: PaymentMethod;
+  couponCode?: string | null;
+},
 ) => {
   const cart = await getOrCreateCart(req);
   if (cart.items.length === 0) throw new ApiError(400, 'CART_EMPTY', 'Your bag is empty');
@@ -99,12 +112,16 @@ export const createOrder = async (
         quantity: item.quantity,
         unitPricePaise,
         lineTotalPaise: unitPricePaise * item.quantity,
+        unitWeightGrams: item.variant.product.weightGrams,
+        unitLengthCm: item.variant.product.lengthCm,
+        unitWidthCm: item.variant.product.widthCm,
+        unitHeightCm: item.variant.product.heightCm,
       };
     });
     const subtotalPaise = lines.reduce((a, l) => a + l.lineTotalPaise, 0);
 
     // ---- Payment method eligibility (Settings -> Payments & Checkout) ----
-    const isCod = input.method === PaymentMethod.COD;
+    const isCod = input.paymentMode === PaymentMode.COD;
     if (!isCod && !checkoutSettings.prepaidEnabled) {
       throw badRequest('Prepaid checkout is currently unavailable. Please choose Cash on Delivery.');
     }
@@ -157,12 +174,28 @@ export const createOrder = async (
       shippingRule,
     );
     const shippingForOrder = couponFreeShipping ? 0 : baseTotals.shippingPaise;
+    const codChargePaise = isCod ? 10000 : 0;
+    const codDepositPaise = isCod ? 20000 : 0;
+
+    const orderTotalPaise = Math.max(
+      0,
+      baseTotals.subtotalPaise -
+        couponDiscountPaise +
+        shippingForOrder +
+        baseTotals.taxPaise +
+        codChargePaise,
+    );
+
+    if (isCod && orderTotalPaise < codDepositPaise) {
+      throw badRequest('COD orders must have a minimum payable total of ₹200.');
+    }
+
     const totals = {
       subtotalPaise: baseTotals.subtotalPaise,
       discountPaise: couponDiscountPaise,
       shippingPaise: shippingForOrder,
       taxPaise: baseTotals.taxPaise,
-      totalPaise: Math.max(0, baseTotals.subtotalPaise - couponDiscountPaise + shippingForOrder + baseTotals.taxPaise),
+      totalPaise: orderTotalPaise,
     };
 
     // A COD checkout is a valid business order immediately: CONFIRMED with a
@@ -175,9 +208,12 @@ export const createOrder = async (
         orderNumber: generateOrderNumber(),
         userId: req.user?.sub ?? null,
         email,
-        status: isCod ? OrderStatus.CONFIRMED : undefined,
-        paymentStatus: isCod ? PaymentStatus.COD_PENDING : undefined,
-        placedAt: isCod ? new Date() : undefined,
+        status: OrderStatus.PENDING_PAYMENT,
+        paymentStatus: PaymentStatus.PENDING,
+        paymentMode: input.paymentMode,
+        codChargePaise,
+        codDepositPaise,
+        codBalancePaise: isCod ? orderTotalPaise - codDepositPaise : 0,
         subtotalPaise: totals.subtotalPaise,
         discountPaise: totals.discountPaise,
         couponId: appliedCoupon?.id ?? null,
@@ -188,9 +224,13 @@ export const createOrder = async (
         shippingAddress: input.address as unknown as Prisma.InputJsonValue,
         items: { create: lines.map(({ variantId, ...rest }) => ({ ...rest, variant: { connect: { id: variantId } } })) },
         statusEvents: {
-          create: isCod
-            ? { fromStatus: 'NONE', toStatus: 'CONFIRMED', note: 'COD order accepted - payment due on delivery' }
-            : { fromStatus: 'NONE', toStatus: 'PENDING_PAYMENT', note: 'Order created' },
+          create: {
+            fromStatus: 'NONE',
+            toStatus: 'PENDING_PAYMENT',
+            note: isCod
+              ? 'COD order created - refundable ₹200 deposit pending'
+              : 'Prepaid order created - full payment pending',
+          },
         },
       },
       include: orderInclude,
@@ -225,7 +265,10 @@ export const createOrder = async (
         orderId: created.id,
         provider: paymentService.providerName(),
         method: input.method,
-        amountPaise: totals.totalPaise,
+        purpose: isCod
+          ? PaymentPurpose.COD_DEPOSIT
+          : PaymentPurpose.ORDER_PAYMENT,
+        amountPaise: isCod ? codDepositPaise : totals.totalPaise,
       },
     });
 
@@ -254,13 +297,7 @@ export const createOrder = async (
 
   // Provider session creation happens outside the DB transaction.
   const payment = await paymentService.createPaymentSession(order);
-
-  if (input.method === PaymentMethod.COD) {
-    // The COD checkout is complete and valid: notify the customer and the
-    // business exactly once (marker-based email dedupe + outbox dedupe key).
-    notifyOrderConfirmed(order.orderNumber);
-    await recordBusinessEvent('ORDER_CREATED', 'ORDER_CREATED:' + order.id, orderNotificationPayload(order));
-  }
+  
   // Prepaid: the order stays PENDING_PAYMENT and no order-created notification
   // is sent until the payment is verified via the provider webhook.
   return { order, payment };
@@ -357,22 +394,26 @@ export const confirmOrderPayment = async (providerPaymentId: string) => {
 
   let late = false;
   const confirmed = await prisma.$transaction(async (tx) => {
-    // Serialize against expiry/cancellation for the same order.
     await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${payment.orderId} FOR UPDATE`;
+
     const current = await tx.order.findUniqueOrThrow({
       where: { id: payment.orderId },
       include: { items: true, payments: true },
     });
 
+    // Late payment: record capture, but never reopen a closed order.
     if (current.status !== OrderStatus.PENDING_PAYMENT) {
-      // The attempt already expired or was cancelled. The payment may still
-      // have captured at the provider: record it for reconciliation, but
-      // NEVER re-confirm the order or re-deduct inventory.
       late = true;
+
       await tx.payment.update({
         where: { id: payment.id },
-        data: { status: 'CAPTURED', webhookVerifiedAt: new Date(), providerPaymentId },
+        data: {
+          status: 'CAPTURED',
+          webhookVerifiedAt: new Date(),
+          providerPaymentId,
+        },
       });
+
       await tx.orderStatusEvent.create({
         data: {
           orderId: current.id,
@@ -381,39 +422,76 @@ export const confirmOrderPayment = async (providerPaymentId: string) => {
           note: 'Verified payment arrived after the order was closed - manual reconciliation/refund required',
         },
       });
+
       return current;
     }
 
+    // Record verified payment.
     await tx.payment.update({
       where: { id: payment.id },
-      data: { status: 'CAPTURED', webhookVerifiedAt: new Date(), providerPaymentId },
+      data: {
+        status: 'CAPTURED',
+        webhookVerifiedAt: new Date(),
+        providerPaymentId,
+      },
     });
+
+    const isCodDeposit =
+      payment.purpose === PaymentPurpose.COD_DEPOSIT &&
+      current.paymentMode === PaymentMode.COD;
+
     const order = await tx.order.update({
       where: { id: payment.orderId },
       data: {
-        paymentStatus: PaymentStatus.PAID,
+        paymentStatus: isCodDeposit
+          ? PaymentStatus.COD_PENDING
+          : PaymentStatus.PAID,
         status: OrderStatus.CONFIRMED,
         placedAt: new Date(),
       },
       include: orderInclude,
     });
+
     await tx.orderStatusEvent.create({
-      data: { orderId: order.id, fromStatus: 'PENDING_PAYMENT', toStatus: 'CONFIRMED', note: 'Payment verified via webhook' },
+      data: {
+        orderId: order.id,
+        fromStatus: 'PENDING_PAYMENT',
+        toStatus: 'CONFIRMED',
+        note: isCodDeposit
+          ? 'COD security deposit of ₹200 verified successfully'
+          : 'Payment verified via webhook',
+      },
     });
-    // Convert reservations into sales - exactly once (guarded by the row lock
-    // and the PENDING_PAYMENT check above; replays return early).
-    for (const item of order.items) {
-      if (!item.variantId) continue;
-      await tx.inventory.update({
-        where: { variantId: item.variantId },
-        data: { reservedQty: { decrement: item.quantity }, soldQty: { increment: item.quantity } },
-      });
-      await tx.inventoryMovement.create({
-        data: { variantId: item.variantId, deltaQty: item.quantity, type: 'SALE', reference: order.orderNumber },
-      });
+
+    // Prepaid: convert reservations into sales.
+    // COD: retain reservations until the delivery balance is collected.
+    if (!isCodDeposit) {
+      for (const item of order.items) {
+        if (!item.variantId) continue;
+
+        await tx.inventory.update({
+          where: { variantId: item.variantId },
+          data: {
+            reservedQty: { decrement: item.quantity },
+            soldQty: { increment: item.quantity },
+          },
+        });
+
+        await tx.inventoryMovement.create({
+          data: {
+            variantId: item.variantId,
+            deltaQty: item.quantity,
+            type: 'SALE',
+            reference: order.orderNumber,
+          },
+        });
+      }
     }
-    // Shipment record is created once payment is confirmed.
-    await tx.shipment.create({ data: { orderId: order.id } });
+
+    await tx.shipment.create({
+      data: { orderId: order.id },
+    });
+
     return order;
   });
 

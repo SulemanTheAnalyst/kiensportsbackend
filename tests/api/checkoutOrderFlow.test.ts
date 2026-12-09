@@ -154,7 +154,12 @@ run('checkout order flow: auth, validation, media thumbnails (integration)', () 
     const res = await agent
       .post('/api/v1/orders')
       .set('Authorization', `Bearer ${token}`)
-      .send({ email, address: validAddress, paymentMethod: 'COD' });
+      .send({
+        email,
+        address: validAddress,
+        paymentMode: 'COD',
+        paymentMethod: 'UPI',
+      });
     expect(res.status).toBe(201);
 
     const order = res.body.data.order;
@@ -164,7 +169,7 @@ run('checkout order flow: auth, validation, media thumbnails (integration)', () 
     // Server-side pricing: the VARIANT price (Rs 1499), not the browser price
     // and not the product's Rs 1 base price.
     expect(stored.items[0].unitPricePaise).toBe(149900);
-    expect(stored.totalPaise).toBe(149900 + 12900); // Rs 99 flat shipping under Rs 2000
+    expect(stored.totalPaise).toBe(149900 + 10000); // Product price + Rs 100 COD charge; shipping is free
     expect(stored.items[0].productName).toBe(product.name);
   });
 

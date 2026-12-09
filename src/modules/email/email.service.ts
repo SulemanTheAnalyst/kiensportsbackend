@@ -47,6 +47,15 @@ const maskedRecipient = (to: string) => {
 };
 
 export const sendEmail = async (input: SendEmailInput): Promise<SendEmailResult> => {
+  // Hard safety guard: automated tests must never contact Resend.
+  // Simulate acceptance so order notification and idempotency flows
+  // can still be tested without sending real emails.
+  if (env.NODE_ENV === 'test') {
+    return {
+      accepted: true,
+      providerId: 'test-email-accepted',
+    };
+  }
   const c = getClient();
   if (!c) {
     logger.warn({ to: maskedRecipient(input.to) }, 'Email skipped: RESEND_API_KEY not configured');

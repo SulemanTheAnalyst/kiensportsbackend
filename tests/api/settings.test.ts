@@ -100,9 +100,9 @@ run('Settings + inventory admin (integration)', () => {
     }
     expect(read.body.data.general.currency).toBe('INR');
     expect(read.body.data.general.timezone).toBe('Asia/Kolkata');
-    // Defaults preserve the existing launch shipping rule.
-    expect(read.body.data.checkout.flatShippingRupees).toBe(129);
-    expect(read.body.data.checkout.freeShippingThresholdRupees).toBe(1999);
+    // Shipping is free for all orders.
+    expect(read.body.data.checkout.flatShippingRupees).toBe(0);
+    expect(read.body.data.checkout.freeShippingThresholdRupees).toBe(0);
 
     await snapshotSection('general');
     const patch = await request(app).patch('/api/v1/admin/settings').set('Authorization', 'Bearer ' + token).send({

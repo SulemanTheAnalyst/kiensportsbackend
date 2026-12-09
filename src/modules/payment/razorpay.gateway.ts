@@ -42,7 +42,7 @@ export class RazorpayGateway implements PaymentGateway {
 
   async createOrder(order: PayableOrder, payment: Payment): Promise<PaymentSession> {
     const rpOrder = await this.getClient().orders.create({
-      amount: order.totalPaise,
+      amount: payment.amountPaise,
       currency: 'INR',
       receipt: order.orderNumber,
       notes: { orderId: order.id, paymentId: payment.id },
@@ -53,7 +53,7 @@ export class RazorpayGateway implements PaymentGateway {
       checkoutPayload: {
         keyId: process.env.RAZORPAY_KEY_ID || '', // public key id - safe for the browser
         orderId: rpOrder.id,
-        amount: order.totalPaise,
+        amount: payment.amountPaise,
         currency: 'INR',
         name: 'KIEN Sports',
       },
@@ -89,8 +89,92 @@ export class RazorpayGateway implements PaymentGateway {
     };
   }
 
-  async refund(providerPaymentId: string, amountPaise: number): Promise<{ status: string }> {
-    const result = await this.getClient().payments.refund(providerPaymentId, { amount: amountPaise });
-    return { status: (result as { status?: string }).status ?? 'INITIATED' };
+  async refund(
+    providerPaymentId: string,
+    amountPaise: number,
+    idempotencyKey: string,
+  ): Promise<{ status: string; providerRefundId?: string }> {
+    if (!/^[a-zA-Z0-9_-]{10,}$/.test(idempotencyKey)) {
+      throw new Error('Invalid Razorpay refund idempotency key');
+    }
+
+    const credentials = Buffer.from(
+      `${this.keyId}:${this.keySecret}`,
+    ).toString('base64');
+
+    const response = await fetch(
+      `https://api.razorpay.com/v1/payments/${encodeURIComponent(providerPaymentId)}/refund`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${credentials}`,
+          'Content-Type': 'application/json',
+          'X-Refund-Idempotency': idempotencyKey,
+        },
+        body: JSON.stringify({
+          amount: amountPaise,
+        }),
+      },
+    );
+
+    const result = await response.json() as {
+      id?: string;
+      status?: string;
+      error?: { description?: string; code?: string };
+    };
+
+    if (!response.ok) {
+      throw new Error(
+        `Razorpay refund failed (${response.status}): ${
+          result.error?.description ?? 'Unknown provider error'
+        }`,
+      );
+    }
+
+    return {
+      status: result.status ?? 'PENDING',
+      providerRefundId: result.id,
+    };
+  }
+    async fetchRefund(
+    providerRefundId: string,
+  ): Promise<{ status: string; providerRefundId: string }> {
+    if (!/^rfnd_[a-zA-Z0-9]+$/.test(providerRefundId)) {
+      throw new Error('Invalid Razorpay refund ID');
+    }
+
+    const credentials = Buffer.from(
+      `${this.keyId}:${this.keySecret}`,
+    ).toString('base64');
+
+    const response = await fetch(
+      `https://api.razorpay.com/v1/refunds/${encodeURIComponent(providerRefundId)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Basic ${credentials}`,
+          'Content-Type': 'application/json',
+        },
+      },
+    );
+
+    const result = await response.json() as {
+      id?: string;
+      status?: string;
+      error?: { description?: string };
+    };
+
+    if (!response.ok || !result.id || !result.status) {
+      throw new Error(
+        `Razorpay refund lookup failed (${response.status}): ${
+          result.error?.description ?? 'Invalid refund response'
+        }`,
+      );
+    }
+
+    return {
+      status: result.status,
+      providerRefundId: result.id,
+    };
   }
 }

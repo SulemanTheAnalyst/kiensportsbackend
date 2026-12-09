@@ -19,16 +19,19 @@ export class MockGateway implements PaymentGateway {
 
   async createOrder(order: PayableOrder, payment: Payment): Promise<PaymentSession> {
     const providerOrderId = 'mock_order_' + randomBytes(8).toString('hex');
+
     return {
       provider: this.name,
       providerOrderId,
       checkoutPayload: {
         mode: 'mock',
         providerOrderId,
-        // Sandbox-only: a signed token the test client can post to the
-        // webhook simulator (POST /api/v1/payments/mock/pay).
-        payToken: this.signMockPayToken(providerOrderId, payment.id, order.totalPaise),
-        amountPaise: order.totalPaise,
+        payToken: this.signMockPayToken(
+          providerOrderId,
+          payment.id,
+          payment.amountPaise,
+        ),
+        amountPaise: payment.amountPaise,
       },
     };
   }
@@ -51,8 +54,31 @@ export class MockGateway implements PaymentGateway {
     return null; // mock uses its own dedicated simulator route instead
   }
 
-  async refund(providerPaymentId: string, _amountPaise: number): Promise<{ status: string }> {
-    logger.warn({ providerPaymentId }, 'Mock refund - no real money moved');
-    return { status: 'PROCESSED' };
+  async refund(
+    providerPaymentId: string,
+    amountPaise: number,
+    idempotencyKey: string,
+  ): Promise<{ status: string; providerRefundId?: string }> {
+    logger.warn(
+      { providerPaymentId, amountPaise, idempotencyKey },
+      'Mock refund - no real money moved',
+    );
+
+    return {
+      status: 'PROCESSED',
+      providerRefundId: `mock_refund_${idempotencyKey}`,
+    };  
+  }
+    async fetchRefund(
+    providerRefundId: string,
+  ): Promise<{ status: string; providerRefundId: string }> {
+    if (!providerRefundId.startsWith('mock_refund_')) {
+      throw new Error('Mock refund not found');
+    }
+
+    return {
+      status: 'PROCESSED',
+      providerRefundId,
+    };
   }
 }

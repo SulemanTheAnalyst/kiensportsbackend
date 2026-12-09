@@ -16,6 +16,10 @@ describe("Shiprocket API client", () => {
   let checkShiprocketServiceability: (params: {
     deliveryPincode: string;
     cod: boolean;
+    weightKg: number;
+    lengthCm: number;
+    breadthCm: number;
+    heightCm: number;
   }) => Promise<unknown>;
 
   const originalConfig = {
@@ -316,6 +320,10 @@ describe("Shiprocket API client", () => {
     const result = await checkShiprocketServiceability({
       deliveryPincode: "110001",
       cod: true,
+      weightKg: 0.5,
+      lengthCm: 20,
+      breadthCm: 13.5,
+      heightCm: 20,
     });
 
     expect(result).toEqual({
@@ -347,6 +355,10 @@ describe("Shiprocket API client", () => {
     await checkShiprocketServiceability({
       deliveryPincode: "110001",
       cod: false,
+      weightKg: 0.5,
+      lengthCm: 20,
+      breadthCm: 13.5,
+      heightCm: 20,
     });
 
     const requestedUrl = new URL(mockFetch.mock.calls[1][0]);

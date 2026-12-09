@@ -29,12 +29,12 @@ describe('money', () => {
   });
 });
 
-describe('shipping rules (must match the frontend checkout display)', () => {
-  it('charges flat Rs 129 below Rs 1999 subtotal', () => {
-    expect(shippingPaise(199899)).toBe(12900);
+describe('shipping rules (free shipping on all orders)', () => {
+  it('applies free shipping below the previous threshold', () => {
+    expect(shippingPaise(199899)).toBe(0);
   });
 
-  it('is free at and above Rs 1999 subtotal', () => {
+  it('applies free shipping at and above the previous threshold', () => {
     expect(shippingPaise(FREE_SHIPPING_THRESHOLD_PAISE)).toBe(0);
     expect(shippingPaise(499900)).toBe(0);
   });
@@ -52,11 +52,11 @@ describe('computeTotals', () => {
     expect(totals.totalPaise).toBe(899700);
   });
 
-  it('adds Rs 129 shipping when subtotal is below the threshold', () => {
-    const totals = computeTotals([{ unitPricePaise: 179900, quantity: 1 }]);
-    expect(totals.shippingPaise).toBe(12900);
-    expect(totals.totalPaise).toBe(192800);
-  });
+  it('keeps shipping free when subtotal is below the previous threshold', () => {
+  const totals = computeTotals([{ unitPricePaise: 179900, quantity: 1 }]);
+  expect(totals.shippingPaise).toBe(0);
+  expect(totals.totalPaise).toBe(179900);
+});
 });
 
 describe('computeTotals', () => {
@@ -71,9 +71,9 @@ describe('computeTotals', () => {
     expect(totals.totalPaise).toBe(899700);
   });
 
-  it('adds Rs 129 shipping when subtotal is below the threshold', () => {
+  it('keeps shipping free when subtotal is below the previous threshold', () => {
   const totals = computeTotals([{ unitPricePaise: 179900, quantity: 1 }]);
-  expect(totals.shippingPaise).toBe(12900);
-  expect(totals.totalPaise).toBe(192800);
-  });
+  expect(totals.shippingPaise).toBe(0);
+  expect(totals.totalPaise).toBe(179900);
+});
 });

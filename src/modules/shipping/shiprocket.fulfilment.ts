@@ -98,33 +98,51 @@ export const prepareShiprocketShipment = async (
           "Only CONFIRMED or PROCESSING orders can be prepared for Shiprocket.",
         );
       }
-      const codPayment = order.payments.find((p) => p.method === "COD");
-      const prepaidPaid =
-        order.paymentStatus === "PAID" &&
-        order.payments.some(
-          (payment) =>
-            payment.method !== "COD" &&
-            payment.status === "CAPTURED" &&
-            payment.webhookVerifiedAt !== null,
-        );
-      const codAllowed =
-        !!codPayment &&
-        codPayment.status === "COD_PENDING" &&
-        order.paymentStatus === "COD_PENDING" &&
-        env.COD_ALLOW_DISPATCH_UNPAID === "true";
-      if (!prepaidPaid && !codAllowed) {
-        throw badRequest(
-          codPayment
-            ? "COD shipment preparation is blocked by the COD dispatch policy or missing COD payment record."
-            : "Prepaid shipment preparation requires a verified PAID order.",
-        );
-      }
-      if (!order.items.length)
-        throw badRequest(
-          "Cannot prepare a shipment for an order with no items.",
+              const codDeposit = order.payments.find(
+          (payment) => payment.purpose === "COD_DEPOSIT",
         );
 
+        const prepaidPaid =
+          order.paymentMode === "PREPAID" &&
+          order.paymentStatus === "PAID" &&
+          order.payments.some(
+            (payment) =>
+              payment.purpose === "ORDER_PAYMENT" &&
+              payment.status === "CAPTURED" &&
+              payment.webhookVerifiedAt !== null,
+          );
+
+        const codAllowed =
+          order.paymentMode === "COD" &&
+          !!codDeposit &&
+          codDeposit.status === "CAPTURED" &&
+          codDeposit.webhookVerifiedAt !== null &&
+          order.paymentStatus === "COD_PENDING" &&
+          env.COD_ALLOW_DISPATCH_UNPAID === "true";
+
+                if (!prepaidPaid && !codAllowed) {
+          throw badRequest(
+            order.paymentMode === "COD"
+              ? "COD shipment preparation is blocked by the COD dispatch policy or missing verified COD deposit."
+              : "Prepaid shipment preparation requires a verified PAID order.",
+          );
+        }
+
+        if (!order.items.length) {
+          throw badRequest(
+            "Cannot prepare a shipment for an order with no items.",
+          );
+        }
+
       const address = readAddress(order.shippingAddress);
+      const missingWeight = order.items.filter((item) => item.unitWeightGrams == null);
+      if (missingWeight.length) {
+        throw badRequest(
+          "Product shipping weights are missing for: " +
+            missingWeight.map((item) => item.productName + " (" + item.sku + ")").join(", ") +
+            ". Update product weights and place a new order before preparing fulfilment.",
+        );
+      }
       const shiprocketShipments = order.shipments.filter(
         (s) => s.provider === "SHIPROCKET",
       );
@@ -172,9 +190,31 @@ export const prepareShiprocketShipment = async (
         );
       }
 
+      const productWeightGrams = order.items.reduce(
+        (total, item) => total + (item.unitWeightGrams ?? 0) * item.quantity,
+        0,
+      );
       const existingShiprocket = shiprocketShipments[0];
 
       if (existingShiprocket) {
+        // A remotely created Shiprocket shipment must have verified
+        // package measurements before it can be reused.
+        if (
+          hasShiprocketMetadata(existingShiprocket) &&
+          (
+            !existingShiprocket.packageVerifiedAt ||
+            !existingShiprocket.weightGrams ||
+            !existingShiprocket.lengthCm ||
+            !existingShiprocket.widthCm ||
+            !existingShiprocket.heightCm
+          )
+        ) {
+          throw conflict(
+            "PACKAGE_MEASUREMENTS_REQUIRED",
+            "Confirm the final packed weight and parcel dimensions before proceeding.",
+          );
+        }
+
         return {
           shipment: existingShiprocket,
           orderNumber: order.orderNumber,
@@ -204,10 +244,10 @@ export const prepareShiprocketShipment = async (
       const shipment = untouched
         ? await tx.shipment.update({
             where: { id: untouched.id },
-            data: { provider: "SHIPROCKET" },
+            data: { provider: "SHIPROCKET", productWeightGrams },
           })
         : await tx.shipment.create({
-            data: { orderId: order.id, provider: "SHIPROCKET" },
+            data: { orderId: order.id, provider: "SHIPROCKET", productWeightGrams },
           });
       await tx.auditLog.create({
         data: {
@@ -250,11 +290,14 @@ export const prepareShiprocketShipment = async (
         phone: result.address.phone,
       },
       package: {
-        weightKg: env.SHIPROCKET_PACKAGE_WEIGHT,
-        lengthCm: env.SHIPROCKET_PACKAGE_LENGTH,
-        breadthCm: env.SHIPROCKET_PACKAGE_BREADTH,
-        heightCm: env.SHIPROCKET_PACKAGE_HEIGHT,
-        provisional: true,
+        productWeightGrams: result.shipment.productWeightGrams,
+        packagingWeightGrams: result.shipment.packagingWeightGrams,
+        weightGrams: result.shipment.weightGrams,
+        weightKg: result.shipment.weightGrams ? result.shipment.weightGrams / 1000 : null,
+        lengthCm: result.shipment.lengthCm?.toNumber() ?? null,
+        breadthCm: result.shipment.widthCm?.toNumber() ?? null,
+        heightCm: result.shipment.heightCm?.toNumber() ?? null,
+        verified: !!result.shipment.packageVerifiedAt,
       },
       items: result.items.map((item) => ({
         name: item.productName,

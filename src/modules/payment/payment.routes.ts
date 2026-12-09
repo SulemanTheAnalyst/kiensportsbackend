@@ -37,7 +37,8 @@ orderRouter.post(
     body: z.object({
       email: z.string().email().max(254),
       address: addressSchema,
-      paymentMethod: z.enum(['CARD', 'UPI', 'COD']),
+      paymentMode: z.enum(['PREPAID', 'COD']),
+      paymentMethod: z.enum(['CARD', 'UPI']),
       // Optional coupon code: the client sends ONLY the code. The discount is
       // always calculated and verified server-side; no client amount is ever
       // trusted.
@@ -52,6 +53,7 @@ orderRouter.post(
     const { order, payment } = await createOrder(req, {
       email: req.body.email,
       address: req.body.address,
+      paymentMode: req.body.paymentMode,
       method: req.body.paymentMethod,
       couponCode: req.body.couponCode ?? null,
     });
@@ -59,9 +61,10 @@ orderRouter.post(
       data: {
         order: serializeOrder(order),
         payment: {
+          mode: req.body.paymentMode,
           method: req.body.paymentMethod,
           provider: payment.provider,
-          checkoutPayload: payment.checkoutPayload, // contains NO secrets
+          checkoutPayload: payment.checkoutPayload,
         },
       },
     });
