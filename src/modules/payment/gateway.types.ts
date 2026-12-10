@@ -12,7 +12,7 @@ export interface PaymentSession {
 export interface WebhookEvent {
   providerOrderId: string | null;
   providerPaymentId: string | null;
-  status: 'CAPTURED' | 'FAILED';
+  status: 'CAPTURED' | 'FAILED' | 'IGNORED';
   amountPaise: number;
   // ISO currency code from the provider, when the payload carries one.
   // We only ever charge INR; a mismatched currency must never confirm an order.
