@@ -127,6 +127,41 @@ run('Coupons (integration)', () => {
     return { res, agent };
   };
 
+  const placeOrderWithVariants = async (
+    variantIds: string[],
+    method: 'COD' | 'CARD',
+    cust: { email: string; token: string },
+    couponCode?: string,
+  ) => {
+    const agent = request.agent(app);
+    for (const variantId of variantIds) {
+      const add = await agent.post('/api/v1/cart/items')
+        .set('Authorization', 'Bearer ' + cust.token)
+        .send({ variantId, quantity: 1 });
+      expect(add.status).toBe(201);
+    }
+
+    const res = await agent.post('/api/v1/orders')
+      .set('Authorization', 'Bearer ' + cust.token)
+      .send({
+        email: cust.email,
+        address: {
+          firstName: 'Cust',
+          lastName: 'Test',
+          line1: '1 Test St',
+          city: 'Bengaluru',
+          state: 'Karnataka',
+          pincode: '560001',
+          phone: '9876543210',
+        },
+        paymentMode: method === 'COD' ? 'COD' : 'PREPAID',
+        paymentMethod: method === 'COD' ? 'UPI' : method,
+        ...(couponCode ? { couponCode } : {}),
+      });
+
+    return { res, agent };
+  };
+
   const createCoupon = async (
     token: string,
     overrides: Record<string, unknown> = {},
@@ -377,11 +412,123 @@ run('Coupons (integration)', () => {
     const redemption = await prisma.couponRedemption.findFirstOrThrow({ where: { orderId: order.id } });
     expect(redemption.discountPaise).toBe(19990);
     expect(redemption.releasedAt).toBeNull();
+    const orderItems = await prisma.orderItem.findMany({
+      where: { orderId: order.id },
+    });
+
+    expect(orderItems).toHaveLength(1);
+    expect(orderItems[0].discountPaise).toBe(19990);
 
     // An unknown coupon code can never reduce the total.
     const cust2 = await registerCustomer();
     const bad = await placeOrder(variant.id, 'COD', cust2, 'NOPE' + uniq().slice(-6));
     expect(bad.res.status).toBe(400);
+  });
+
+  it('allocates a general coupon discount across multiple order items in paise', async () => {
+    const a = await createProduct(199900); // Rs 1,999
+    const b = await createProduct(49900);  // Rs 499
+    const token = await adminToken();
+    const c = await createCoupon(token, {
+      discount: { discountType: 'PERCENT', discountValue: 10 },
+    });
+    expect(c.status).toBe(201);
+
+    const cust = await registerCustomer();
+    const { res } = await placeOrderWithVariants(
+      [a.variant.id, b.variant.id],
+      'COD',
+      cust,
+      c.body.data.code,
+    );
+    expect(res.status).toBe(201);
+
+    const order = await prisma.order.findFirstOrThrow({
+      where: { orderNumber: res.body.data.order.orderNumber },
+    });
+    created.orderIds.push(order.id);
+
+    const items = await prisma.orderItem.findMany({
+      where: { orderId: order.id },
+      include: {
+        variant: {
+          select: { productId: true },
+        },
+      },
+    });
+    expect(items).toHaveLength(2);
+
+    const discountsByProduct = new Map<string, number>(
+      items.map((item: {
+        variant: { productId: string } | null;
+        discountPaise: number | null;
+      }) => [
+        item.variant!.productId,
+        item.discountPaise ?? 0,
+      ]),
+    );
+
+    // 10% of Rs 1,999 + Rs 499 = Rs 249.80, allocated by line value.
+    expect(order.discountPaise).toBe(24980);
+    expect(discountsByProduct.get(a.product.id)).toBe(19990);
+    expect(discountsByProduct.get(b.product.id)).toBe(4990);
+    expect(items.reduce(
+      (sum: number, item: { discountPaise: number | null }) => sum + (item.discountPaise ?? 0),
+      0,
+    )).toBe(order.discountPaise);
+  });
+
+  it('allocates a restricted coupon only to eligible order items', async () => {
+    const eligible = await createProduct(199900); // Rs 1,999
+    const ineligible = await createProduct(49900); // Rs 499
+    const token = await adminToken();
+    const c = await createCoupon(token, {
+      productIds: [eligible.product.id],
+      discount: { discountType: 'PERCENT', discountValue: 10 },
+    });
+    expect(c.status).toBe(201);
+
+    const cust = await registerCustomer();
+    const { res } = await placeOrderWithVariants(
+      [eligible.variant.id, ineligible.variant.id],
+      'COD',
+      cust,
+      c.body.data.code,
+    );
+    expect(res.status).toBe(201);
+
+    const order = await prisma.order.findFirstOrThrow({
+      where: { orderNumber: res.body.data.order.orderNumber },
+    });
+    created.orderIds.push(order.id);
+
+    const items = await prisma.orderItem.findMany({
+      where: { orderId: order.id },
+      include: {
+        variant: {
+          select: { productId: true },
+        },
+      },
+    });
+    expect(items).toHaveLength(2);
+
+    const discountsByProduct = new Map<string, number>(
+      items.map((item: {
+        variant: { productId: string } | null;
+        discountPaise: number | null;
+      }) => [
+        item.variant!.productId,
+        item.discountPaise ?? 0,
+      ]),
+    );
+
+    expect(order.discountPaise).toBe(19990);
+    expect(discountsByProduct.get(eligible.product.id)).toBe(19990);
+    expect(discountsByProduct.get(ineligible.product.id)).toBe(0);
+    expect(items.reduce(
+      (sum: number, item: { discountPaise: number | null }) => sum + (item.discountPaise ?? 0),
+      0,
+    )).toBe(order.discountPaise);
   });
 
   it('keeps the prepaid payment amount equal to the discounted backend total; success retains usage', async () => {

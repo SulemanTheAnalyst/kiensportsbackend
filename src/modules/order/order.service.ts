@@ -19,6 +19,7 @@ import { paymentService } from '../payment/payment.service';
 import { notifyOrderConfirmed } from '../email/order.emails';
 import { getCodBounds, getSettings, getShippingRule } from '../settings/settings.service';
 import {
+  allocateCouponDiscount,
   checkCustomerEligibility,
   evaluateLoadedCoupon,
   findCouponByCode,
@@ -102,8 +103,10 @@ export const createOrder = async (
 
     const lines = cart.items.map((item) => {
       const unitPricePaise = item.variant.pricePaise ?? item.variant.product.pricePaise;
+
       return {
         variantId: item.variantId,
+        productId: item.variant.productId,
         productName: item.variant.product.name,
         productSlug: item.variant.product.slug,
         sku: item.variant.sku,
@@ -119,6 +122,9 @@ export const createOrder = async (
       };
     });
     const subtotalPaise = lines.reduce((a, l) => a + l.lineTotalPaise, 0);
+    // Persist the coupon discount against individual order items so later
+    // returns can calculate the correct refundable merchandise value.
+    let itemDiscountPaise = lines.map(() => 0);
 
     // ---- Payment method eligibility (Settings -> Payments & Checkout) ----
     const isCod = input.paymentMode === PaymentMode.COD;
@@ -151,11 +157,11 @@ export const createOrder = async (
         include: { products: { select: { productId: true } } },
       });
       const cartLines = {
-        items: lines.map((l) => ({
-          variantId: l.variantId,
-          productId: cart.items.find((i) => i.variantId === l.variantId)!.variant.productId,
-          quantity: l.quantity,
-          unitPricePaise: l.unitPricePaise,
+        items: lines.map((line) => ({
+          variantId: line.variantId,
+          productId: line.productId,
+          quantity: line.quantity,
+          unitPricePaise: line.unitPricePaise,
         })),
       };
       const evaluation = evaluateLoadedCoupon(fresh, cartLines, { userId: req.user?.sub ?? null, email: '' }, shippingRule);
@@ -164,6 +170,23 @@ export const createOrder = async (
       if (customerCheck && !customerCheck.ok) throw new ApiError(400, customerCheck.code, customerCheck.message);
       couponDiscountPaise = evaluation.discountPaise;
       couponFreeShipping = evaluation.freeShipping;
+
+      // Empty coupon product restrictions mean every cart product is eligible.
+      // Otherwise, only the explicitly restricted product IDs receive a share.
+      const eligibleProductIds =
+        fresh.products.length > 0
+          ? fresh.products.map((product) => product.productId)
+          : null;
+
+      itemDiscountPaise = allocateCouponDiscount(
+        lines.map((line) => ({
+          productId: line.productId,
+          lineTotalPaise: line.lineTotalPaise,
+        })),
+        couponDiscountPaise,
+        eligibleProductIds,
+      );
+
       appliedCoupon = { id: fresh.id, code: fresh.code };
     }
 
@@ -222,7 +245,13 @@ export const createOrder = async (
         taxPaise: totals.taxPaise,
         totalPaise: totals.totalPaise,
         shippingAddress: input.address as unknown as Prisma.InputJsonValue,
-        items: { create: lines.map(({ variantId, ...rest }) => ({ ...rest, variant: { connect: { id: variantId } } })) },
+        items: {
+          create: lines.map(({ variantId, productId, ...rest }, index) => ({
+            ...rest,
+            discountPaise: itemDiscountPaise[index],
+            variant: { connect: { id: variantId } },
+          })),
+        },
         statusEvents: {
           create: {
             fromStatus: 'NONE',

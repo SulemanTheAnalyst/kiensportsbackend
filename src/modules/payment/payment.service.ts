@@ -462,4 +462,7 @@ export const paymentService = {
       idempotencyKey,
     );
   },
+  async fetchRefund(providerRefundId: string) {
+    return gateway.fetchRefund(providerRefundId);
+  },
   };

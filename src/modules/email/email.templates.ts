@@ -189,15 +189,38 @@ export const orderCancelledEmail = (o: OrderEmailData, reason?: string): EmailCo
   };
 };
 
-export const refundCompletedEmail = (o: OrderEmailData, refundRupees: number): EmailContent => {
-  const html = `<p style="margin:0 0 12px;">Your return for order <strong>${escapeHtml(o.orderNumber)}</strong> has been completed and a refund of <strong>${escapeHtml(rupees(Math.round(refundRupees * 100)))}</strong> has been initiated to your original payment method.</p>
-<p style="margin:0;">Refunds usually take 5-7 business days to appear depending on your bank. If you have questions, write to <a href="mailto:${escapeHtml(env.SUPPORT_EMAIL)}">${escapeHtml(env.SUPPORT_EMAIL)}</a>.</p>`;
+
+export const refundCompletedEmail = (
+  o: OrderEmailData,
+  refundRupees: number,
+): EmailContent => {
+  const html = `<p style="margin:0 0 12px;">
+    Your return for order <strong>${escapeHtml(o.orderNumber)}</strong>
+    has been completed. A refund of
+    <strong>${escapeHtml(rupees(Math.round(refundRupees * 100)))}</strong>
+    has been processed.
+  </p>
+  <p style="margin:0;">
+    The refund will be credited according to your payment method and bank
+    processing timelines. If you have questions, write to
+    <a href="mailto:${escapeHtml(env.SUPPORT_EMAIL)}">${escapeHtml(env.SUPPORT_EMAIL)}</a>.
+  </p>`;
+
   return {
-    subject: 'Refund initiated - ' + o.orderNumber + ' - KIEN Sports',
-    html: wrap({ preheader: 'Refund for ' + o.orderNumber, bodyHtml: html }),
-    text: 'Your return for order ' + o.orderNumber + ' has been completed and a refund of ' + rupees(Math.round(refundRupees * 100)) + ' has been initiated.',
+    subject: 'Refund processed - ' + o.orderNumber + ' - KIEN Sports',
+    html: wrap({
+      preheader: 'Refund processed for ' + o.orderNumber,
+      bodyHtml: html,
+    }),
+    text:
+      'Your return for order ' +
+      o.orderNumber +
+      ' has been completed and a refund of ' +
+      rupees(Math.round(refundRupees * 100)) +
+      ' has been processed.',
   };
 };
+
 
 // ---- Password reset ----
 
