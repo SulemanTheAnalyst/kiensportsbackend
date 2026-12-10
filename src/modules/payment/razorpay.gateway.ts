@@ -59,32 +59,95 @@ export class RazorpayGateway implements PaymentGateway {
       },
     };
   }
-
-  verifyWebhook(rawBody: Buffer, signature: string | undefined, _headers: Record<string, string | string[] | undefined> = {}): WebhookEvent | null {
+  verifyWebhook(
+    rawBody: Buffer,
+    signature: string | undefined,
+    _headers: Record<string, string | string[] | undefined> = {},
+  ): WebhookEvent | null {
     if (!signature) return null;
-    const expected = createHmac('sha256', webhookSecret()).update(rawBody).digest('hex');
+
+    const expected = createHmac('sha256', webhookSecret())
+      .update(rawBody)
+      .digest('hex');
+
     const a = Buffer.from(expected);
     const b = Buffer.from(signature);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      return null;
+    }
 
     let parsed: {
       event?: string;
-      payload?: { payment?: { entity?: { id: string; order_id: string; status: string; amount: number; currency?: string } } };
+      payload?: {
+        payment?: {
+          entity?: {
+            id?: unknown;
+            order_id?: unknown;
+            status?: unknown;
+            amount?: unknown;
+            currency?: unknown;
+          };
+        };
+      };
     };
+
     try {
       parsed = JSON.parse(rawBody.toString('utf8'));
     } catch {
       return null;
     }
+
+    // Only process payment events that affect payment state.
+    // Other valid Razorpay events must not be interpreted as failures.
+    if (
+      parsed.event !== 'payment.captured' &&
+      parsed.event !== 'payment.failed'
+    ) {
+      return {
+        providerOrderId: null,
+        providerPaymentId: null,
+        status: 'IGNORED',
+        amountPaise: 0,
+        currency: null,
+        raw: { event: parsed.event },
+      };
+    }
+
     const entity = parsed.payload?.payment?.entity;
-    if (!entity) return null;
-    const captured = entity.status === 'captured' || parsed.event === 'payment.captured';
+
+    if (
+      !entity ||
+      typeof entity.id !== 'string' ||
+      typeof entity.order_id !== 'string' ||
+      typeof entity.status !== 'string' ||
+      typeof entity.amount !== 'number' ||
+      !Number.isSafeInteger(entity.amount) ||
+      entity.amount < 0
+    ) {
+      return null;
+    }
+
+    const expectedStatus =
+      parsed.event === 'payment.captured' ? 'captured' : 'failed';
+
+    // The event name and payment entity status must agree.
+    if (entity.status !== expectedStatus) {
+      return null;
+    }
+
     return {
       providerOrderId: entity.order_id,
       providerPaymentId: entity.id,
-      status: captured ? 'CAPTURED' : 'FAILED',
+      status:
+        parsed.event === 'payment.captured'
+          ? 'CAPTURED'
+          : 'FAILED',
       amountPaise: entity.amount,
-      currency: entity.currency ?? null,
+      currency:
+        typeof entity.currency === 'string'
+          ? entity.currency
+          : null,
       raw: { event: parsed.event },
     };
   }

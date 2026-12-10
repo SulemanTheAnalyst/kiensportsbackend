@@ -23,6 +23,75 @@ describe('razorpay webhook signature verification', () => {
     expect(event!.amountPaise).toBe(499900);
   });
 
+  it('ignores payment.authorized events', () => {
+    const payload = JSON.stringify({
+      event: 'payment.authorized',
+      payload: {
+        payment: {
+          entity: {
+            id: 'pay_123',
+            order_id: 'order_123',
+            status: 'authorized',
+            amount: 499900,
+            currency: 'INR',
+          },
+        },
+      },
+    });
+
+    const signature = createHmac('sha256', secret)
+      .update(payload)
+      .digest('hex');
+
+    const event = gw.verifyWebhook(Buffer.from(payload), signature);
+
+    expect(event).not.toBeNull();
+    expect(event!.status).toBe('IGNORED');
+  });
+
+  it('ignores unsupported Razorpay events', () => {
+    const payload = JSON.stringify({
+      event: 'refund.processed',
+      payload: {},
+    });
+
+    const signature = createHmac('sha256', secret)
+      .update(payload)
+      .digest('hex');
+
+    const event = gw.verifyWebhook(Buffer.from(payload), signature);
+
+    expect(event).not.toBeNull();
+    expect(event!.status).toBe('IGNORED');
+  });
+
+  it('recognizes a verified payment.failed event', () => {
+    const payload = JSON.stringify({
+      event: 'payment.failed',
+      payload: {
+        payment: {
+          entity: {
+            id: 'pay_456',
+            order_id: 'order_456',
+            status: 'failed',
+            amount: 499900,
+            currency: 'INR',
+          },
+        },
+      },
+    });
+
+    const signature = createHmac('sha256', secret)
+      .update(payload)
+      .digest('hex');
+
+    const event = gw.verifyWebhook(Buffer.from(payload), signature);
+
+    expect(event).not.toBeNull();
+    expect(event!.status).toBe('FAILED');
+  });
+
+
   it('rejects an invalid signature', () => {
     expect(gw.verifyWebhook(Buffer.from(body), 'not-a-valid-signature')).toBeNull();
   });

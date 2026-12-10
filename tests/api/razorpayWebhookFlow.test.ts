@@ -225,6 +225,47 @@ run('razorpay webhook payment flow (integration)', () => {
     expect(payment.status).toBe('CREATED');
   });
 
+  it('ignores a signed payment.authorized event without changing the order', async () => {
+    const t = await createPendingOrder(199900);
+
+    const body = webhookBody({
+      providerPaymentId: 'pay_' + uniq(),
+      providerOrderId: t.providerOrderId,
+      amount: t.amountPaise,
+      status: 'authorized',
+      event: 'payment.authorized',
+    });
+
+    const res = await postWebhook(body, sign(body));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      ok: true,
+      ignored: true,
+    });
+
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: t.order.id },
+    });
+
+    expect(order.status).toBe('PENDING_PAYMENT');
+    expect(order.paymentStatus).toBe('PENDING');
+
+    const payment = await prisma.payment.findFirstOrThrow({
+      where: { orderId: t.order.id },
+    });
+
+    expect(payment.status).toBe('CREATED');
+
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { variantId: t.variant.id },
+    });
+
+    expect(inventory.reservedQty).toBe(1);
+    expect(inventory.soldQty).toBe(0);
+  });
+
+
   it('rejects an unknown provider order id (404) and leaves the order pending', async () => {
     const t = await createPendingOrder(149900);
     const body = webhookBody({

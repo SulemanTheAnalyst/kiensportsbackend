@@ -9,6 +9,7 @@ import type {
   PayableOrder,
   PaymentGateway,
   PaymentSession,
+  WebhookEvent,
 } from './gateway.types';
 import {
   confirmOrderPayment,
@@ -105,13 +106,16 @@ export const paymentService = {
 
   // Handle a verified provider webhook.
   // Returns the updated order ID.
-  async handleVerifiedWebhook(event: {
-    providerOrderId: string | null;
-    providerPaymentId: string | null;
-    status: 'CAPTURED' | 'FAILED';
-    amountPaise: number;
-    currency?: string | null;
-  }) {
+  async handleVerifiedWebhook(event: WebhookEvent) {
+    // Valid provider event, but not a payment-state event.
+    if (event.status === 'IGNORED') {
+      logger.info(
+        { event: event.raw },
+        'Ignoring unsupported Razorpay webhook event',
+      );
+
+      return null;
+    }
     if (!event.providerPaymentId) {
       throw badRequest('Webhook payload missing payment id');
     }

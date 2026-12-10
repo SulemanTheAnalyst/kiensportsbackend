@@ -123,8 +123,14 @@ paymentWebhookRouter.post('/webhook/:provider', async (req, res) => {
     // Signature failure: 400, never process, never leak details.
     throw badRequest('Invalid webhook signature');
   }
-  await paymentService.handleVerifiedWebhook(event);
-  res.json({ data: { ok: true } });
+  const result = await paymentService.handleVerifiedWebhook(event);
+
+  res.json({
+    data:
+      result === null
+        ? { ok: true, ignored: true }
+        : { ok: true },
+  });
 });
 
 // Sandbox-only payment simulator for the mock gateway (development/test).
