@@ -1,9 +1,11 @@
 import { Router } from "express";
+import type { OrderStatus, Prisma } from "@prisma/client";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma";
 import { env } from "../../config/env";
 import { canTransitionOrderStatus } from "../order/order.transitions";
+import { notifyOrderShipped } from "../email/order.emails";
 
 export const shiprocketWebhookRouter = Router();
 
@@ -59,7 +61,7 @@ const mapTrackingStatus = (
 ): ShipmentTrackingStatus | null => {
   if (statusCode === 7) return "DELIVERED";
   if (statusCode === 17) return "OUT_FOR_DELIVERY";
-  if ([6, 18, 42, 50, 51, 54].includes(statusCode ?? -1)) {
+  if ([6, 18, 22, 38, 39, 42, 48, 49, 50, 51, 54, 55, 56, 57, 59, 68].includes(statusCode ?? -1)) {
     return "IN_TRANSIT";
   }
   if (
@@ -104,11 +106,11 @@ const mapTrackingStatus = (
 };
 
 const transitionOrderForTracking = async (
-  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
-  order: { id: string; orderNumber: string; status: any },
+  tx: Prisma.TransactionClient,
+  order: { id: string; orderNumber: string; status: OrderStatus },
   target: "SHIPPED" | "DELIVERED",
 ) => {
-  const path =
+  const path: OrderStatus[] =
     target === "DELIVERED"
       ? order.status === "CONFIRMED"
         ? ["PROCESSING", "SHIPPED", "DELIVERED"]
@@ -330,9 +332,9 @@ shiprocketWebhookRouter.post("/carrier-updates", async (req, res, next) => {
 
     if (result.transitionedToShipped && result.orderNumber) {
       // Notifications are best-effort; webhook acknowledgement must remain fast.
-      void import("../email/order.emails").then(({ notifyOrderShipped }) =>
-        notifyOrderShipped(result.orderNumber!),
-      ).catch(() => undefined);
+      void Promise.resolve(notifyOrderShipped(result.orderNumber)).catch(
+        () => undefined,
+      );
     }
 
     return res.status(200).json({ data: result });
