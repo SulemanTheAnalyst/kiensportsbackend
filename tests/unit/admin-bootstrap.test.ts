@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { describe, expect, it } from "vitest";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
@@ -14,33 +14,35 @@ const execFileAsync = promisify(execFile);
  */
 
 const runScript = (extraEnv: Record<string, string>) =>
-  execFileAsync('npx', ['tsx', 'prisma/admin.ts'], {
+  execFileAsync("npx", ["tsx", "prisma/admin.ts"], {
     env: {
       ...process.env,
-      ADMIN_EMAIL: 'admin@kiensports.com',
-      ADMIN_PASSWORD: 'test-password-123456',
+      ADMIN_EMAIL: "admin@kiensports.com",
+      ADMIN_PASSWORD: "test-password-123456",
       ...extraEnv,
     },
     timeout: 30_000,
   });
 
-describe('admin bootstrap confirmation gate', () => {
-  it('aborts when CONFIRM_ADMIN_BOOTSTRAP is missing', async () => {
-    await expect(runScript({ CONFIRM_ADMIN_BOOTSTRAP: '' })).rejects.toThrow();
+describe("admin bootstrap confirmation gate", () => {
+  it("aborts when CONFIRM_ADMIN_BOOTSTRAP is missing", async () => {
+    await expect(runScript({ CONFIRM_ADMIN_BOOTSTRAP: "" })).rejects.toThrow();
   });
 
-  it('aborts when CONFIRM_ADMIN_BOOTSTRAP has the wrong value', async () => {
-    await expect(runScript({ CONFIRM_ADMIN_BOOTSTRAP: 'yes' })).rejects.toThrow();
+  it("aborts when CONFIRM_ADMIN_BOOTSTRAP has the wrong value", async () => {
+    await expect(
+      runScript({ CONFIRM_ADMIN_BOOTSTRAP: "yes" }),
+    ).rejects.toThrow();
   });
 
-  it('reports the confirmation requirement, not credentials, in the abort message', async () => {
+  it("reports the confirmation requirement, not credentials, in the abort message", async () => {
     try {
-      await runScript({ CONFIRM_ADMIN_BOOTSTRAP: '' });
-      expect.unreachable('script should have aborted');
+      await runScript({ CONFIRM_ADMIN_BOOTSTRAP: "" });
+      expect.unreachable("script should have aborted");
     } catch (err) {
       const message = String(err);
-      expect(message).toContain('CONFIRM_ADMIN_BOOTSTRAP');
-      expect(message).not.toContain('test-password-123456');
+      expect(message).toContain("CONFIRM_ADMIN_BOOTSTRAP");
+      expect(message).not.toContain("test-password-123456");
     }
   });
 });

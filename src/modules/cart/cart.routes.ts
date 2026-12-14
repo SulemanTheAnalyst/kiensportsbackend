@@ -1,19 +1,23 @@
-import { Router } from 'express';
-import { z } from 'zod';
-import { validate } from '../../middleware/validate';
-import { optionalAuth } from '../../middleware/auth';
-import { apiLimiter } from '../../middleware/errorHandler';
-import { notifyCartAdd } from '../notifications/notifications';
-import { getOrCreateCart, setCartCookieIfNeeded, CART_COOKIE } from './cart.session';
-import { addItem, updateItem, removeItem, serializeCart } from './cart.service';
-import { getShippingRule } from '../settings/settings.service';
-import { prisma } from '../../lib/prisma';
-import { notFound } from '../../lib/errors';
+import { Router } from "express";
+import { z } from "zod";
+import { validate } from "../../middleware/validate";
+import { optionalAuth } from "../../middleware/auth";
+import { apiLimiter } from "../../middleware/errorHandler";
+import { notifyCartAdd } from "../notifications/notifications";
+import {
+  getOrCreateCart,
+  setCartCookieIfNeeded,
+  CART_COOKIE,
+} from "./cart.session";
+import { addItem, updateItem, removeItem, serializeCart } from "./cart.service";
+import { getShippingRule } from "../settings/settings.service";
+import { prisma } from "../../lib/prisma";
+import { notFound } from "../../lib/errors";
 
 export const cartRouter = Router();
 cartRouter.use(optionalAuth);
 
-cartRouter.get('/', async (req, res) => {
+cartRouter.get("/", async (req, res) => {
   const cart = await getOrCreateCart(req);
   setCartCookieIfNeeded(req, res, cart);
   // Shipping uses the configured business rule (Settings -> Payments &
@@ -22,7 +26,7 @@ cartRouter.get('/', async (req, res) => {
 });
 
 cartRouter.post(
-  '/items',
+  "/items",
   // Abuse protection for the notification hook: bounded request rate.
   apiLimiter(60_000, 60),
   validate({
@@ -38,9 +42,15 @@ cartRouter.post(
     // notification. Quantity bumps and repeated clicks do not. The event is
     // recorded server-side; a cart addition is never described as a purchase.
     const existing = await prisma.cartItem.findUnique({
-      where: { cartId_variantId: { cartId: cart.id, variantId: req.body.variantId } },
+      where: {
+        cartId_variantId: { cartId: cart.id, variantId: req.body.variantId },
+      },
     });
-    const updated = await addItem(cart.id, req.body.variantId, req.body.quantity);
+    const updated = await addItem(
+      cart.id,
+      req.body.variantId,
+      req.body.quantity,
+    );
     setCartCookieIfNeeded(req, res, cart);
     if (!existing) {
       // Business cart-activity notification is recorded synchronously so the
@@ -56,25 +66,31 @@ cartRouter.post(
         userId: req.user?.sub ?? null,
       });
     }
-    res.status(201).json({ data: serializeCart(updated, await getShippingRule()) });
+    res
+      .status(201)
+      .json({ data: serializeCart(updated, await getShippingRule()) });
   },
 );
 
 cartRouter.patch(
-  '/items/:itemId',
+  "/items/:itemId",
   validate({
     params: z.object({ itemId: z.string().min(10).max(40) }),
     body: z.object({ quantity: z.coerce.number().int().min(0).max(20) }),
   }),
   async (req, res) => {
     const cart = await getOrCreateCart(req);
-    const updated = await updateItem(cart.id, String(req.params.itemId), req.body.quantity);
+    const updated = await updateItem(
+      cart.id,
+      String(req.params.itemId),
+      req.body.quantity,
+    );
     res.json({ data: serializeCart(updated, await getShippingRule()) });
   },
 );
 
 cartRouter.delete(
-  '/items/:itemId',
+  "/items/:itemId",
   validate({ params: z.object({ itemId: z.string().min(10).max(40) }) }),
   async (req, res) => {
     const cart = await getOrCreateCart(req);
@@ -84,7 +100,7 @@ cartRouter.delete(
 );
 
 // Lightweight shipping/total quote used by the checkout summary.
-cartRouter.get('/quote', async (req, res) => {
+cartRouter.get("/quote", async (req, res) => {
   const cart = await getOrCreateCart(req);
   const rule = await getShippingRule();
   const serialized = serializeCart(cart, rule);
@@ -99,6 +115,10 @@ cartRouter.get('/quote', async (req, res) => {
 });
 
 // Ownership guard helper for future per-item routes.
-export const assertCartOwner = (userId: string | null | undefined, cartUserId: string | null) => {
-  if (userId && cartUserId && userId !== cartUserId) throw notFound('Cart item not found');
+export const assertCartOwner = (
+  userId: string | null | undefined,
+  cartUserId: string | null,
+) => {
+  if (userId && cartUserId && userId !== cartUserId)
+    throw notFound("Cart item not found");
 };

@@ -1,11 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import request from 'supertest';
-import type { Express } from 'express';
-import * as authService from '../../src/modules/auth/auth.service';
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import request from "supertest";
+import type { Express } from "express";
+import * as authService from "../../src/modules/auth/auth.service";
 
 const run = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 
-run('Customer returns API (integration)', () => {
+run("Customer returns API (integration)", () => {
   let app: Express;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let prisma: any;
@@ -19,23 +19,27 @@ run('Customer returns API (integration)', () => {
     Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
 
   beforeAll(async () => {
-    process.env.NODE_ENV = process.env.NODE_ENV || 'test';
+    process.env.NODE_ENV = process.env.NODE_ENV || "test";
 
-    const appModule = await import('../../src/app');
+    const appModule = await import("../../src/app");
     app = appModule.createApp();
 
-    const prismaModule = await import('../../src/lib/prisma');
+    const prismaModule = await import("../../src/lib/prisma");
     prisma = prismaModule.prisma;
   });
 
   afterAll(async () => {
     for (const orderId of created.orderIds) {
       await prisma.returnRequest.deleteMany({ where: { orderId } });
-      await prisma.order.delete({ where: { id: orderId } }).catch(() => undefined);
+      await prisma.order
+        .delete({ where: { id: orderId } })
+        .catch(() => undefined);
     }
 
     for (const userId of created.userIds) {
-      await prisma.user.delete({ where: { id: userId } }).catch(() => undefined);
+      await prisma.user
+        .delete({ where: { id: userId } })
+        .catch(() => undefined);
     }
   });
 
@@ -43,17 +47,17 @@ run('Customer returns API (integration)', () => {
     const stamp = uniq();
     const user = await prisma.user.create({
       data: {
-        email: 'return-customer-' + stamp + '@example.com',
-        passwordHash: 'not-used-by-this-test',
-        firstName: 'Return',
-        lastName: 'Customer',
+        email: "return-customer-" + stamp + "@example.com",
+        passwordHash: "not-used-by-this-test",
+        firstName: "Return",
+        lastName: "Customer",
         emailVerifiedAt: new Date(),
         roles: {
           create: {
             role: {
               connectOrCreate: {
-                where: { name: 'CUSTOMER' },
-                create: { name: 'CUSTOMER' },
+                where: { name: "CUSTOMER" },
+                create: { name: "CUSTOMER" },
               },
             },
           },
@@ -62,7 +66,7 @@ run('Customer returns API (integration)', () => {
     });
     created.userIds.push(user.id);
 
-    const tokens = await authService.issueTokens(user.id, ['CUSTOMER']);
+    const tokens = await authService.issueTokens(user.id, ["CUSTOMER"]);
     return { userId: user.id, token: tokens.accessToken as string };
   };
 
@@ -73,33 +77,33 @@ run('Customer returns API (integration)', () => {
     const stamp = uniq();
     const order = await prisma.order.create({
       data: {
-        orderNumber: 'RET-' + stamp,
+        orderNumber: "RET-" + stamp,
         userId,
-        email: 'return-customer-' + stamp + '@example.com',
-        status: 'DELIVERED',
-        paymentStatus: 'PAID',
-        paymentMode: 'PREPAID',
+        email: "return-customer-" + stamp + "@example.com",
+        status: "DELIVERED",
+        paymentStatus: "PAID",
+        paymentMode: "PREPAID",
         subtotalPaise: 30000,
         discountPaise: 3000,
         shippingPaise: 0,
         taxPaise: 0,
         totalPaise: 27000,
         shippingAddress: {
-          firstName: 'Return',
-          lastName: 'Customer',
-          line1: '1 Test Street',
-          city: 'Patna',
-          state: 'Bihar',
-          pincode: '800001',
-          phone: '9876543210',
+          firstName: "Return",
+          lastName: "Customer",
+          line1: "1 Test Street",
+          city: "Patna",
+          state: "Bihar",
+          pincode: "800001",
+          phone: "9876543210",
         },
         items: {
           create: {
-            productName: 'Test Sports Bag',
-            productSlug: 'test-sports-bag',
-            sku: 'RET-' + stamp,
-            colorName: 'Black',
-            size: 'One Size',
+            productName: "Test Sports Bag",
+            productSlug: "test-sports-bag",
+            sku: "RET-" + stamp,
+            colorName: "Black",
+            size: "One Size",
             quantity,
             discountPaise: 3000,
             unitPricePaise: 10000,
@@ -124,16 +128,16 @@ run('Customer returns API (integration)', () => {
     quantity: number,
   ) =>
     request(app)
-      .post('/api/v1/returns')
-      .set('Authorization', 'Bearer ' + token)
+      .post("/api/v1/returns")
+      .set("Authorization", "Bearer " + token)
       .send({
         orderNumber,
         orderItemId,
-        reason: 'Product is not suitable',
+        reason: "Product is not suitable",
         quantity,
       });
 
-  it('creates sequential partial returns using the discounted item value and blocks over-returning', async () => {
+  it("creates sequential partial returns using the discounted item value and blocks over-returning", async () => {
     const customer = await createCustomer();
     const order = await createDeliveredOrder(customer.userId);
 
@@ -167,19 +171,21 @@ run('Customer returns API (integration)', () => {
 
     const rows = await prisma.returnRequest.findMany({
       where: { order: { orderNumber: order.orderNumber } },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: "asc" },
     });
-    expect(rows.map((row: { refundAmountPaise: number }) => row.refundAmountPaise))
-      .toEqual([9000, 18000]);
+    expect(
+      rows.map((row: { refundAmountPaise: number }) => row.refundAmountPaise),
+    ).toEqual([9000, 18000]);
     expect(
       rows.reduce(
-        (sum: number, row: { refundAmountPaise: number }) => sum + row.refundAmountPaise,
+        (sum: number, row: { refundAmountPaise: number }) =>
+          sum + row.refundAmountPaise,
         0,
       ),
     ).toBe(27000);
   });
 
-  it('serializes simultaneous return requests so the same units cannot be reserved twice', async () => {
+  it("serializes simultaneous return requests so the same units cannot be reserved twice", async () => {
     const customer = await createCustomer();
     const order = await createDeliveredOrder(customer.userId, 3);
 
@@ -188,8 +194,9 @@ run('Customer returns API (integration)', () => {
       submitReturn(customer.token, order.orderNumber, order.orderItemId, 2),
     ]);
 
-    expect(responses.map((response) => response.status).sort())
-      .toEqual([201, 400]);
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      201, 400,
+    ]);
 
     const rows = await prisma.returnRequest.findMany({
       where: { order: { orderNumber: order.orderNumber } },

@@ -3,12 +3,12 @@
  */
 
 export const QUANTITY_RESERVING_RETURN_STATUSES = [
-  'REQUESTED',
-  'APPROVED',
-  'RECEIVED',
-  'INSPECTED',
-  'REFUND_PENDING',
-  'COMPLETED',
+  "REQUESTED",
+  "APPROVED",
+  "RECEIVED",
+  "INSPECTED",
+  "REFUND_PENDING",
+  "COMPLETED",
 ] as const;
 
 export interface ReturnQuantityReservation {
@@ -34,10 +34,12 @@ export function getReservedReturnQuantity(
         request.status as (typeof QUANTITY_RESERVING_RETURN_STATUSES)[number],
       )
     ) {
-      assertSafeNonNegativeInteger(request.quantity, 'Return quantity');
+      assertSafeNonNegativeInteger(request.quantity, "Return quantity");
       total += request.quantity;
       if (!Number.isSafeInteger(total)) {
-        throw new Error('Reserved return quantity exceeds the safe integer range');
+        throw new Error(
+          "Reserved return quantity exceeds the safe integer range",
+        );
       }
     }
   }
@@ -68,26 +70,26 @@ export function calculateReturnRefundPaise(args: {
 
   const effectiveDiscountPaise = discountPaise ?? 0;
 
-  assertSafeNonNegativeInteger(lineTotalPaise, 'Line total');
-  assertSafeNonNegativeInteger(effectiveDiscountPaise, 'Item discount');
-  assertSafeNonNegativeInteger(orderedQuantity, 'Ordered quantity');
+  assertSafeNonNegativeInteger(lineTotalPaise, "Line total");
+  assertSafeNonNegativeInteger(effectiveDiscountPaise, "Item discount");
+  assertSafeNonNegativeInteger(orderedQuantity, "Ordered quantity");
   assertSafeNonNegativeInteger(
     previouslyReservedQuantity,
-    'Previously reserved quantity',
+    "Previously reserved quantity",
   );
-  assertSafeNonNegativeInteger(requestedQuantity, 'Requested quantity');
+  assertSafeNonNegativeInteger(requestedQuantity, "Requested quantity");
 
   if (orderedQuantity <= 0) {
-    throw new Error('Ordered quantity must be greater than zero');
+    throw new Error("Ordered quantity must be greater than zero");
   }
   if (effectiveDiscountPaise > lineTotalPaise) {
-    throw new Error('Item discount cannot exceed the line total');
+    throw new Error("Item discount cannot exceed the line total");
   }
   if (requestedQuantity <= 0) {
-    throw new Error('Requested quantity must be greater than zero');
+    throw new Error("Requested quantity must be greater than zero");
   }
   if (previouslyReservedQuantity + requestedQuantity > orderedQuantity) {
-    throw new Error('Return quantity exceeds the remaining purchased quantity');
+    throw new Error("Return quantity exceeds the remaining purchased quantity");
   }
 
   const refundableLinePaise = lineTotalPaise - effectiveDiscountPaise;
@@ -101,7 +103,7 @@ export function calculateReturnRefundPaise(args: {
   const refund = Number(after - before);
 
   if (!Number.isSafeInteger(refund) || refund < 0) {
-    throw new Error('Calculated refund is outside the safe integer range');
+    throw new Error("Calculated refund is outside the safe integer range");
   }
 
   return refund;

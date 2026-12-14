@@ -1,10 +1,10 @@
-import { Router } from 'express';
-import { z } from 'zod';
-import { prisma } from '../../lib/prisma';
-import { badRequest, notFound } from '../../lib/errors';
-import { validate } from '../../middleware/validate';
-import { requireAuth, requireRole } from '../../middleware/auth';
-import { apiLimiter } from '../../middleware/errorHandler';
+import { Router } from "express";
+import { z } from "zod";
+import { prisma } from "../../lib/prisma";
+import { badRequest, notFound } from "../../lib/errors";
+import { validate } from "../../middleware/validate";
+import { requireAuth, requireRole } from "../../middleware/auth";
+import { apiLimiter } from "../../middleware/errorHandler";
 
 // Reviews: only verified purchasers, moderated before display.
 // (The frontend has no review UI yet; this API is ready for it.)
@@ -12,16 +12,21 @@ import { apiLimiter } from '../../middleware/errorHandler';
 export const reviewsRouter = Router();
 
 reviewsRouter.get(
-  '/products/:productId/reviews',
+  "/products/:productId/reviews",
   validate({ params: z.object({ productId: z.string().min(10).max(40) }) }),
   async (req, res) => {
     const reviews = await prisma.review.findMany({
-      where: { productId: String(req.params.productId), moderationStatus: 'APPROVED' },
-      orderBy: { createdAt: 'desc' },
+      where: {
+        productId: String(req.params.productId),
+        moderationStatus: "APPROVED",
+      },
+      orderBy: { createdAt: "desc" },
       include: { user: { select: { firstName: true } } },
     });
     const avg = reviews.length
-      ? Math.round((reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10) / 10
+      ? Math.round(
+          (reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10,
+        ) / 10
       : null;
     res.json({
       data: {
@@ -42,7 +47,7 @@ reviewsRouter.get(
 );
 
 reviewsRouter.post(
-  '/products/:productId/reviews',
+  "/products/:productId/reviews",
   apiLimiter(60 * 60_000, 10),
   requireAuth,
   validate({
@@ -54,17 +59,21 @@ reviewsRouter.post(
     }),
   }),
   async (req, res) => {
-    const product = await prisma.product.findFirst({ where: { id: String(req.params.productId), status: 'ACTIVE' } });
-    if (!product) throw notFound('Product not found');
-    const existing = await prisma.review.findUnique({
-      where: { productId_userId: { productId: product.id, userId: req.user!.sub } },
+    const product = await prisma.product.findFirst({
+      where: { id: String(req.params.productId), status: "ACTIVE" },
     });
-    if (existing) throw badRequest('You have already reviewed this product');
+    if (!product) throw notFound("Product not found");
+    const existing = await prisma.review.findUnique({
+      where: {
+        productId_userId: { productId: product.id, userId: req.user!.sub },
+      },
+    });
+    if (existing) throw badRequest("You have already reviewed this product");
     // Verified purchase = user has a PAID order containing this product.
     const purchased = await prisma.orderItem.findFirst({
       where: {
         variant: { productId: product.id },
-        order: { userId: req.user!.sub, paymentStatus: 'PAID' },
+        order: { userId: req.user!.sub, paymentStatus: "PAID" },
       },
     });
     const review = await prisma.review.create({
@@ -75,40 +84,55 @@ reviewsRouter.post(
         title: req.body.title,
         body: req.body.body,
         isVerifiedPurchase: !!purchased,
-        moderationStatus: 'PENDING',
+        moderationStatus: "PENDING",
       },
     });
-    res.status(201).json({ data: { id: review.id, moderationStatus: review.moderationStatus } });
+    res
+      .status(201)
+      .json({
+        data: { id: review.id, moderationStatus: review.moderationStatus },
+      });
   },
 );
 
 export const adminReviewsRouter = Router();
-adminReviewsRouter.use(requireAuth, requireRole('ADMIN'));
-adminReviewsRouter.get('/reviews', async (req, res) => {
-  const status = typeof req.query.status === 'string' ? req.query.status : 'PENDING';
+adminReviewsRouter.use(requireAuth, requireRole("ADMIN"));
+adminReviewsRouter.get("/reviews", async (req, res) => {
+  const status =
+    typeof req.query.status === "string" ? req.query.status : "PENDING";
   const reviews = await prisma.review.findMany({
     where: { moderationStatus: status },
-    include: { product: { select: { name: true, slug: true } }, user: { select: { email: true } } },
-    orderBy: { createdAt: 'desc' },
+    include: {
+      product: { select: { name: true, slug: true } },
+      user: { select: { email: true } },
+    },
+    orderBy: { createdAt: "desc" },
   });
   res.json({ data: reviews });
 });
 adminReviewsRouter.patch(
-  '/reviews/:id/moderate',
+  "/reviews/:id/moderate",
   validate({
     params: z.object({ id: z.string().min(10).max(40) }),
-    body: z.object({ status: z.enum(['APPROVED', 'REJECTED']), note: z.string().max(500).optional() }),
+    body: z.object({
+      status: z.enum(["APPROVED", "REJECTED"]),
+      note: z.string().max(500).optional(),
+    }),
   }),
   async (req, res) => {
-    const review = await prisma.review.findUnique({ where: { id: String(req.params.id) } });
-    if (!review) throw notFound('Review not found');
+    const review = await prisma.review.findUnique({
+      where: { id: String(req.params.id) },
+    });
+    if (!review) throw notFound("Review not found");
     const updated = await prisma.review.update({
       where: { id: review.id },
       data: {
         moderationStatus: req.body.status,
-        publishedAt: req.body.status === 'APPROVED' ? new Date() : null,
+        publishedAt: req.body.status === "APPROVED" ? new Date() : null,
       },
     });
-    res.json({ data: { id: updated.id, moderationStatus: updated.moderationStatus } });
+    res.json({
+      data: { id: updated.id, moderationStatus: updated.moderationStatus },
+    });
   },
 );

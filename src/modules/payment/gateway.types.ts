@@ -1,4 +1,4 @@
-import { PaymentMethod, Prisma } from '@prisma/client';
+import { PaymentMethod, Prisma } from "@prisma/client";
 
 // Provider-agnostic payment abstraction. A new provider (Cashfree, PayU...)
 // implements this interface and is selected via PAYMENT_PROVIDER.
@@ -12,7 +12,7 @@ export interface PaymentSession {
 export interface WebhookEvent {
   providerOrderId: string | null;
   providerPaymentId: string | null;
-  status: 'CAPTURED' | 'FAILED' | 'IGNORED';
+  status: "CAPTURED" | "FAILED" | "IGNORED";
   amountPaise: number;
   // ISO currency code from the provider, when the payload carries one.
   // We only ever charge INR; a mismatched currency must never confirm an order.
@@ -24,9 +24,16 @@ export interface PaymentGateway {
   name: string;
   supports(method: PaymentMethod): boolean;
   // Minimal order shape providers need; decoupled from the caller's Prisma include.
-  createOrder(order: PayableOrder, payment: Prisma.PaymentGetPayload<Record<string, never>>): Promise<PaymentSession>;
-  verifyWebhook(rawBody: Buffer, signature: string | undefined, headers: Record<string, string | string[] | undefined>): WebhookEvent | null;
-    refund(
+  createOrder(
+    order: PayableOrder,
+    payment: Prisma.PaymentGetPayload<Record<string, never>>,
+  ): Promise<PaymentSession>;
+  verifyWebhook(
+    rawBody: Buffer,
+    signature: string | undefined,
+    headers: Record<string, string | string[] | undefined>,
+  ): WebhookEvent | null;
+  refund(
     providerPaymentId: string,
     amountPaise: number,
     idempotencyKey: string,
@@ -39,4 +46,6 @@ export interface PaymentGateway {
 
 // An order carrying its payment records - the minimum createOrder + session
 // creation need. Orders fetched with richer includes remain assignable.
-export type PayableOrder = Prisma.OrderGetPayload<{ include: { payments: true } }>;
+export type PayableOrder = Prisma.OrderGetPayload<{
+  include: { payments: true };
+}>;

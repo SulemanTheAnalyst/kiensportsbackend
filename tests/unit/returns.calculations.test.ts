@@ -1,22 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 import {
   calculateReturnRefundPaise,
   getReservedReturnQuantity,
-} from '../../src/modules/returns/returns.calculations';
+} from "../../src/modules/returns/returns.calculations";
 
-describe('return quantity reservations', () => {
-  it('reserves quantities for active and completed requests, but not rejected requests', () => {
+describe("return quantity reservations", () => {
+  it("reserves quantities for active and completed requests, but not rejected requests", () => {
     expect(
       getReservedReturnQuantity([
-        { quantity: 1, status: 'REQUESTED' },
-        { quantity: 2, status: 'REFUND_PENDING' },
-        { quantity: 1, status: 'COMPLETED' },
-        { quantity: 3, status: 'REJECTED' },
+        { quantity: 1, status: "REQUESTED" },
+        { quantity: 2, status: "REFUND_PENDING" },
+        { quantity: 1, status: "COMPLETED" },
+        { quantity: 3, status: "REJECTED" },
       ]),
     ).toBe(4);
   });
 
-  it('calculates a full-line refund after the item coupon discount', () => {
+  it("calculates a full-line refund after the item coupon discount", () => {
     expect(
       calculateReturnRefundPaise({
         lineTotalPaise: 300000,
@@ -28,7 +28,7 @@ describe('return quantity reservations', () => {
     ).toBe(270000);
   });
 
-  it('allocates partial unit refunds in paise and sums exactly to the net line value', () => {
+  it("allocates partial unit refunds in paise and sums exactly to the net line value", () => {
     const common = {
       lineTotalPaise: 10000,
       discountPaise: 1000,
@@ -55,7 +55,7 @@ describe('return quantity reservations', () => {
     expect(first + second + third).toBe(9000);
   });
 
-  it('distributes indivisible paise without losing the line total', () => {
+  it("distributes indivisible paise without losing the line total", () => {
     const common = {
       lineTotalPaise: 10001,
       discountPaise: 0,
@@ -72,7 +72,7 @@ describe('return quantity reservations', () => {
     expect(pieces.reduce((sum, value) => sum + value, 0)).toBe(10001);
   });
 
-  it('rejects a request that exceeds the remaining quantity', () => {
+  it("rejects a request that exceeds the remaining quantity", () => {
     expect(() =>
       calculateReturnRefundPaise({
         lineTotalPaise: 10000,
@@ -80,10 +80,10 @@ describe('return quantity reservations', () => {
         previouslyReservedQuantity: 1,
         requestedQuantity: 2,
       }),
-    ).toThrow('Return quantity exceeds the remaining purchased quantity');
+    ).toThrow("Return quantity exceeds the remaining purchased quantity");
   });
 
-  it('rejects invalid discounts and zero quantities', () => {
+  it("rejects invalid discounts and zero quantities", () => {
     expect(() =>
       calculateReturnRefundPaise({
         lineTotalPaise: 10000,
@@ -92,7 +92,7 @@ describe('return quantity reservations', () => {
         previouslyReservedQuantity: 0,
         requestedQuantity: 1,
       }),
-    ).toThrow('Item discount cannot exceed the line total');
+    ).toThrow("Item discount cannot exceed the line total");
 
     expect(() =>
       calculateReturnRefundPaise({
@@ -101,6 +101,6 @@ describe('return quantity reservations', () => {
         previouslyReservedQuantity: 0,
         requestedQuantity: 0,
       }),
-    ).toThrow('Requested quantity must be greater than zero');
+    ).toThrow("Requested quantity must be greater than zero");
   });
 });

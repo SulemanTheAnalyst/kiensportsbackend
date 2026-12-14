@@ -8,6 +8,7 @@ import { notifyOrderShipped } from "../email/order.emails";
 import { env } from "../../config/env";
 import { checkShiprocketServiceability } from "./shiprocket.client";
 import { prepareShiprocketShipment } from "./shiprocket.fulfilment";
+import { canTransitionOrderStatus } from "../order/order.transitions";
 
 // Shipping is stored as data; carrier integration is a future provider
 // implementation (Shiprocket/Delhivery/etc.) and plugs into Shipment records.
@@ -70,15 +71,13 @@ adminShippingRouter.patch(
     const { carrier, trackingNumber, status } = req.body;
 
     const result = await prisma.$transaction(async (tx) => {
-      // Serialize manual updates against Shiprocket preparation.
+      // Lock the order to serialize shipment and order-status changes.
       await tx.$queryRaw`
         SELECT id FROM "Order"
         WHERE id = ${shipment.orderId}
         FOR UPDATE
       `;
 
-      // Re-read after acquiring the lock. Never trust the earlier
-      // provider value because another request may have changed it.
       const current = await tx.shipment.findUnique({
         where: { id: shipment.id },
         include: { order: true },
@@ -103,47 +102,71 @@ adminShippingRouter.patch(
             status && status !== "PENDING" && !current.shippedAt
               ? new Date()
               : undefined,
-          deliveredAt: status === "DELIVERED" ? new Date() : undefined,
+          deliveredAt:
+            status === "DELIVERED" && !current.deliveredAt
+              ? new Date()
+              : undefined,
         },
       });
 
-      if (status === "DELIVERED") {
+      let orderTransitionedToShipped = false;
+
+      let targetOrderStatus:
+        | "SHIPPED"
+        | "DELIVERED"
+        | null = null;
+
+      if (
+        status === "IN_TRANSIT" ||
+        status === "OUT_FOR_DELIVERY"
+      ) {
+        targetOrderStatus = "SHIPPED";
+      } else if (status === "DELIVERED") {
+        targetOrderStatus = "DELIVERED";
+      }
+
+      if (
+        targetOrderStatus &&
+        current.order.status !== targetOrderStatus
+      ) {
+        if (
+          !canTransitionOrderStatus(
+            current.order.status,
+            targetOrderStatus,
+          )
+        ) {
+          throw conflict(
+            "INVALID_ORDER_TRANSITION",
+            `Cannot transition order from ${current.order.status} to ${targetOrderStatus}.`,
+          );
+        }
+
         await tx.order.update({
           where: { id: current.orderId },
-          data: { status: "DELIVERED" },
+          data: { status: targetOrderStatus },
         });
 
         await tx.orderStatusEvent.create({
           data: {
             orderId: current.orderId,
             fromStatus: current.order.status,
-            toStatus: "DELIVERED",
+            toStatus: targetOrderStatus,
             actorId: req.user!.sub,
           },
-        });
-      } else if (status === "IN_TRANSIT" || status === "OUT_FOR_DELIVERY") {
-        await tx.order.update({
-          where: { id: current.orderId },
-          data: { status: "SHIPPED" },
         });
 
-        await tx.orderStatusEvent.create({
-          data: {
-            orderId: current.orderId,
-            fromStatus: current.order.status,
-            toStatus: "SHIPPED",
-            actorId: req.user!.sub,
-          },
-        });
+        orderTransitionedToShipped =
+          targetOrderStatus === "SHIPPED";
       }
 
       return {
         shipment: updated,
         orderNumber: current.order.orderNumber,
+        orderTransitionedToShipped,
       };
     });
 
-    if (status === "IN_TRANSIT" || status === "OUT_FOR_DELIVERY") {
+    if (result.orderTransitionedToShipped) {
       notifyOrderShipped(result.orderNumber);
     }
 
@@ -165,21 +188,35 @@ adminShippingRouter.patch(
   }),
   async (req: Request, res: Response) => {
     const { id } = req.params as { id: string };
-    const body = req.body as { packagingWeightGrams: number; lengthCm: number; widthCm: number; heightCm: number };
+    const body = req.body as {
+      packagingWeightGrams: number;
+      lengthCm: number;
+      widthCm: number;
+      heightCm: number;
+    };
     const shipment = await prisma.shipment.findUnique({
       where: { id },
       include: { order: { include: { items: true } } },
     });
     if (!shipment) throw notFound("Shipment not found");
     if (shipment.provider && shipment.provider !== "SHIPROCKET") {
-      throw conflict("SHIPMENT_PROVIDER_MANAGED", "This shipment is managed by another shipping provider.");
+      throw conflict(
+        "SHIPMENT_PROVIDER_MANAGED",
+        "This shipment is managed by another shipping provider.",
+      );
     }
-    const missingWeight = shipment.order.items.filter((item) => item.unitWeightGrams == null);
+    const missingWeight = shipment.order.items.filter(
+      (item) => item.unitWeightGrams == null,
+    );
     if (missingWeight.length) {
       return res.status(409).json({
         code: "PRODUCT_WEIGHT_MISSING",
-        message: "Add product weights to all products and create a new order before confirming parcel weight.",
-        items: missingWeight.map((item) => ({ productName: item.productName, sku: item.sku })),
+        message:
+          "Add product weights to all products and create a new order before confirming parcel weight.",
+        items: missingWeight.map((item) => ({
+          productName: item.productName,
+          sku: item.sku,
+        })),
       });
     }
     const productWeightGrams = shipment.order.items.reduce(
@@ -224,25 +261,36 @@ adminShippingRouter.get(
       });
     }
 
-    const { deliveryPincode, cod, weightKg, lengthCm, breadthCm, heightCm } = req.query as unknown as {
-      deliveryPincode: string;
-      cod: "true" | "false";
-      weightKg?: number; lengthCm?: number; breadthCm?: number; heightCm?: number;
-    };
+    const { deliveryPincode, cod, weightKg, lengthCm, breadthCm, heightCm } =
+      req.query as unknown as {
+        deliveryPincode: string;
+        cod: "true" | "false";
+        weightKg?: number;
+        lengthCm?: number;
+        breadthCm?: number;
+        heightCm?: number;
+      };
     if (!weightKg || !lengthCm || !breadthCm || !heightCm) {
       return res.status(400).json({
         code: "PACKAGE_MEASUREMENTS_REQUIRED",
-        message: "Provide the actual packed parcel weight and dimensions. Default package measurements are not used.",
+        message:
+          "Provide the actual packed parcel weight and dimensions. Default package measurements are not used.",
       });
     }
 
     const result = await checkShiprocketServiceability({
       deliveryPincode,
       cod: cod === "true",
-      weightKg, lengthCm, breadthCm, heightCm,
+      weightKg,
+      lengthCm,
+      breadthCm,
+      heightCm,
     });
 
-    res.json({ data: result, package: { weightKg, lengthCm, breadthCm, heightCm } });
+    res.json({
+      data: result,
+      package: { weightKg, lengthCm, breadthCm, heightCm },
+    });
   },
 );
 

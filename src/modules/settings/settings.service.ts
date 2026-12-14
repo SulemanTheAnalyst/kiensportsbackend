@@ -1,6 +1,6 @@
-import { prisma } from '../../lib/prisma';
-import { logger } from '../../lib/logger';
-import { DEFAULT_SHIPPING_RULE, type ShippingRule } from '../../lib/money';
+import { prisma } from "../../lib/prisma";
+import { logger } from "../../lib/logger";
+import { DEFAULT_SHIPPING_RULE, type ShippingRule } from "../../lib/money";
 
 // Backend-managed business configuration (admin Settings section).
 //
@@ -93,16 +93,16 @@ export interface BusinessSettings {
 
 export const DEFAULT_SETTINGS: BusinessSettings = {
   general: {
-    brandName: 'KIEN Sports',
-    registeredCompanyName: '',
-    logoUrl: '',
-    supportEmail: '',
-    supportPhone: '',
-    websiteUrl: 'https://kiensports.com',
-    businessAddress: '',
-    currency: 'INR',
-    timezone: 'Asia/Kolkata',
-    taxRegistration: '',
+    brandName: "KIEN Sports",
+    registeredCompanyName: "",
+    logoUrl: "",
+    supportEmail: "",
+    supportPhone: "",
+    websiteUrl: "https://kiensports.com",
+    businessAddress: "",
+    currency: "INR",
+    timezone: "Asia/Kolkata",
+    taxRegistration: "",
   },
   orders: {
     sendOrderConfirmationEmails: true,
@@ -110,14 +110,14 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
     sendDispatchEmails: true,
     orderPrepTimeDays: 2,
     returnProcessingDays: 7,
-    cancellationPolicyNote: '',
+    cancellationPolicyNote: "",
   },
   inventory: {
     lowStockThresholdDefault: 5,
     lowStockEmailAlerts: false,
     outOfStockPurchaseRestricted: true,
     adjustmentReasonRequired: false,
-    alertRecipientsEmail: '',
+    alertRecipientsEmail: "",
   },
   checkout: {
     codEnabled: true,
@@ -125,19 +125,20 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
     codMinOrderRupees: 0,
     codMaxOrderRupees: 0,
     flatShippingRupees: DEFAULT_SHIPPING_RULE.flatShippingPaise / 100,
-    freeShippingThresholdRupees: DEFAULT_SHIPPING_RULE.freeShippingThresholdPaise / 100,
+    freeShippingThresholdRupees:
+      DEFAULT_SHIPPING_RULE.freeShippingThresholdPaise / 100,
   },
   shippingReturns: {
-    shippingPolicy: '',
+    shippingPolicy: "",
     handlingTimeDays: 2,
     returnWindowDays: 7,
-    returnEligibilityRules: '',
+    returnEligibilityRules: "",
     sendReturnRequestNotifications: true,
     refundProcessingDays: 5,
   },
   notifications: {
-    businessNotificationEmail: '',
-    supportEmail: '',
+    businessNotificationEmail: "",
+    supportEmail: "",
     notifyNewOrder: true,
     notifyPaymentFailure: true,
     notifyLowStock: true,
@@ -151,24 +152,36 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
 
 export type SettingsSection = keyof BusinessSettings;
 
-export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SETTINGS) as SettingsSection[];
+export const SETTINGS_SECTIONS = Object.keys(
+  DEFAULT_SETTINGS,
+) as SettingsSection[];
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
 // Merge a stored section over the defaults, dropping unknown keys. Values
 // with the wrong type fall back to the default (defensive: the admin UI
 // validates, but the API contract must never break the storefront).
-const mergeSection = <T extends Record<string, unknown>>(defaults: T, stored: unknown): T => {
+const mergeSection = <T extends Record<string, unknown>>(
+  defaults: T,
+  stored: unknown,
+): T => {
   if (!isPlainObject(stored)) return { ...defaults };
   const out: Record<string, unknown> = { ...defaults };
   for (const key of Object.keys(defaults)) {
     const value = stored[key];
     if (value === undefined || value === null) continue;
     const defType = typeof defaults[key];
-    if (defType === 'number' && typeof value === 'number' && Number.isFinite(value)) out[key] = value;
-    else if (defType === 'boolean' && typeof value === 'boolean') out[key] = value;
-    else if (defType === 'string' && typeof value === 'string') out[key] = value;
+    if (
+      defType === "number" &&
+      typeof value === "number" &&
+      Number.isFinite(value)
+    )
+      out[key] = value;
+    else if (defType === "boolean" && typeof value === "boolean")
+      out[key] = value;
+    else if (defType === "string" && typeof value === "string")
+      out[key] = value;
   }
   return out as T;
 };
@@ -178,7 +191,9 @@ const CACHE_TTL_MS = 5_000;
 
 export const getSettings = async (): Promise<BusinessSettings> => {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.settings;
-  const rows = await prisma.businessSetting.findMany().catch(() => [] as { key: string; value: unknown }[]);
+  const rows = await prisma.businessSetting
+    .findMany()
+    .catch(() => [] as { key: string; value: unknown }[]);
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
   const settings = {} as BusinessSettings;
   for (const section of SETTINGS_SECTIONS) {
@@ -205,7 +220,7 @@ export const saveSettings = async (
     });
   }
   cache = null;
-  logger.info({ sections: Object.keys(sections) }, 'Business settings updated');
+  logger.info({ sections: Object.keys(sections) }, "Business settings updated");
   return getSettings();
 };
 

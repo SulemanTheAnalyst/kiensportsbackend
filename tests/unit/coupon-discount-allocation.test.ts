@@ -1,13 +1,12 @@
+import { describe, expect, it } from "vitest";
+import { allocateCouponDiscount } from "../../src/modules/coupon/coupon.service";
 
-import { describe, expect, it } from 'vitest';
-import { allocateCouponDiscount } from '../../src/modules/coupon/coupon.service';
-
-describe('allocateCouponDiscount', () => {
-  it('allocates the full discount across unrestricted items', () => {
+describe("allocateCouponDiscount", () => {
+  it("allocates the full discount across unrestricted items", () => {
     const result = allocateCouponDiscount(
       [
-        { productId: 'A', lineTotalPaise: 10000 },
-        { productId: 'B', lineTotalPaise: 20000 },
+        { productId: "A", lineTotalPaise: 10000 },
+        { productId: "B", lineTotalPaise: 20000 },
       ],
       3000,
       null,
@@ -17,25 +16,25 @@ describe('allocateCouponDiscount', () => {
     expect(result.reduce((a, b) => a + b, 0)).toBe(3000);
   });
 
-  it('allocates discounts only to eligible products', () => {
+  it("allocates discounts only to eligible products", () => {
     const result = allocateCouponDiscount(
       [
-        { productId: 'A', lineTotalPaise: 10000 },
-        { productId: 'B', lineTotalPaise: 20000 },
+        { productId: "A", lineTotalPaise: 10000 },
+        { productId: "B", lineTotalPaise: 20000 },
       ],
       3000,
-      ['A'],
+      ["A"],
     );
 
     expect(result).toEqual([3000, 0]);
   });
 
-  it('handles paise rounding deterministically', () => {
+  it("handles paise rounding deterministically", () => {
     const result = allocateCouponDiscount(
       [
-        { productId: 'A', lineTotalPaise: 100 },
-        { productId: 'B', lineTotalPaise: 100 },
-        { productId: 'C', lineTotalPaise: 100 },
+        { productId: "A", lineTotalPaise: 100 },
+        { productId: "B", lineTotalPaise: 100 },
+        { productId: "C", lineTotalPaise: 100 },
       ],
       2,
       null,
@@ -45,11 +44,11 @@ describe('allocateCouponDiscount', () => {
     expect(result.reduce((a, b) => a + b, 0)).toBe(2);
   });
 
-  it('returns zero allocations for a free-shipping coupon', () => {
+  it("returns zero allocations for a free-shipping coupon", () => {
     const result = allocateCouponDiscount(
       [
-        { productId: 'A', lineTotalPaise: 10000 },
-        { productId: 'B', lineTotalPaise: 20000 },
+        { productId: "A", lineTotalPaise: 10000 },
+        { productId: "B", lineTotalPaise: 20000 },
       ],
       0,
       null,
@@ -58,13 +57,13 @@ describe('allocateCouponDiscount', () => {
     expect(result).toEqual([0, 0]);
   });
 
-  it('rejects discounts exceeding eligible merchandise value', () => {
+  it("rejects discounts exceeding eligible merchandise value", () => {
     expect(() =>
       allocateCouponDiscount(
-        [{ productId: 'A', lineTotalPaise: 1000 }],
+        [{ productId: "A", lineTotalPaise: 1000 }],
         1001,
         null,
       ),
-    ).toThrow('Coupon discount exceeds eligible item subtotal');
+    ).toThrow("Coupon discount exceeds eligible item subtotal");
   });
 });
