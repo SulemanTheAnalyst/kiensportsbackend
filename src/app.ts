@@ -48,6 +48,7 @@ import { imageStorageConfigured } from "./modules/admin/image.storage";
 import { resendInboundRouter } from "./modules/email/inbound.routes";
 import { emailStatus } from "./modules/email/email.config";
 import { cronRouter } from "./modules/cron/cron.routes";
+import { shiprocketWebhookRouter } from "./modules/shipping/shiprocket.webhook";
 
 export const createApp = (): Express => {
   const app = express();
@@ -112,6 +113,10 @@ export const createApp = (): Express => {
 
   // Payments (webhook mounts under /payments too)
   api.use("/payments", paymentWebhookRouter);
+
+  // Public carrier tracking webhook (authenticated with Shiprocket x-api-key).
+  // Keep the callback path free of provider-name keywords per Shiprocket docs.
+  api.use("/webhooks/carrier-updates", shiprocketWebhookRouter);
 
   // Resend inbound email webhook (public: verified via Svix signature)
   api.use("/webhooks/resend", resendInboundRouter);
