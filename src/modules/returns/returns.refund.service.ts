@@ -1,17 +1,13 @@
-import { badRequest, notFound } from '../../lib/errors';
-import { logger } from '../../lib/logger';
-import { prisma } from '../../lib/prisma';
-import { paymentService } from '../payment/payment.service';
+import { badRequest, notFound } from "../../lib/errors";
+import { logger } from "../../lib/logger";
+import { prisma } from "../../lib/prisma";
+import { paymentService } from "../payment/payment.service";
+import { canTransitionOrderStatus } from "../order/order.transitions";
 
 type GatewayRefundStatus =
-  | 'INITIATED'
-  | 'PROCESSING'
-  | 'PENDING'
-  | 'UNKNOWN'
-  | 'PROCESSED'
-  | 'FAILED';
+  "INITIATED" | "PROCESSING" | "PENDING" | "UNKNOWN" | "PROCESSED" | "FAILED";
 
-type ManualRefundMethod = 'UPI' | 'BANK_TRANSFER';
+type ManualRefundMethod = "UPI" | "BANK_TRANSFER";
 
 type RefundPlanResult = {
   returnRequestId: string;
@@ -33,11 +29,11 @@ type RefundPlanResult = {
 };
 
 const ACTIVE_GATEWAY_REFUND_STATUSES = [
-  'INITIATED',
-  'PROCESSING',
-  'PENDING',
-  'UNKNOWN',
-  'PROCESSED',
+  "INITIATED",
+  "PROCESSING",
+  "PENDING",
+  "UNKNOWN",
+  "PROCESSED",
 ];
 
 const assertPaise = (amount: number, label: string) => {
@@ -47,16 +43,16 @@ const assertPaise = (amount: number, label: string) => {
 };
 
 const roundRatio = (amount: number, numerator: number, denominator: number) => {
-  assertPaise(amount, 'Refund amount');
-  assertPaise(numerator, 'Refund ratio numerator');
-  assertPaise(denominator, 'Refund ratio denominator');
-  if (denominator <= 0) throw badRequest('Invalid original payment split');
+  assertPaise(amount, "Refund amount");
+  assertPaise(numerator, "Refund ratio numerator");
+  assertPaise(denominator, "Refund ratio denominator");
+  if (denominator <= 0) throw badRequest("Invalid original payment split");
 
   const scaled = BigInt(amount) * BigInt(numerator);
   const rounded = (scaled + BigInt(denominator) / 2n) / BigInt(denominator);
   const result = Number(rounded);
   if (!Number.isSafeInteger(result)) {
-    throw badRequest('Refund allocation exceeds the safe integer range');
+    throw badRequest("Refund allocation exceeds the safe integer range");
   }
   return result;
 };
@@ -66,7 +62,7 @@ const isVerifiedCapturedPayment = (payment: {
   providerPaymentId: string | null;
   webhookVerifiedAt: Date | null;
 }) =>
-  (payment.status === 'CAPTURED' || payment.status === 'PARTIALLY_REFUNDED') &&
+  (payment.status === "CAPTURED" || payment.status === "PARTIALLY_REFUNDED") &&
   Boolean(payment.providerPaymentId) &&
   payment.webhookVerifiedAt !== null;
 
@@ -123,7 +119,7 @@ export const prepareReturnRefund = async (
       where: { id: returnRequestId },
       select: { id: true, orderId: true },
     });
-    if (!initial) throw notFound('Return request not found');
+    if (!initial) throw notFound("Return request not found");
 
     // Serialize all refund allocations for an order. This prevents two
     // different return requests from allocating the same deposit/cash pool.
@@ -141,22 +137,24 @@ export const prepareReturnRefund = async (
         manualRefund: true,
       },
     });
-    if (!request) throw notFound('Return request not found');
+    if (!request) throw notFound("Return request not found");
 
-    if (request.status === 'REFUND_PENDING' || request.status === 'COMPLETED') {
+    if (request.status === "REFUND_PENDING" || request.status === "COMPLETED") {
       if (!request.paymentRefund && !request.manualRefund) {
-        throw badRequest('Return is marked for refund but has no refund records');
+        throw badRequest(
+          "Return is marked for refund but has no refund records",
+        );
       }
       return getPlanResult(request);
     }
 
-    if (request.status !== 'INSPECTED') {
-      throw badRequest('A return must be inspected before refund preparation');
+    if (request.status !== "INSPECTED") {
+      throw badRequest("A return must be inspected before refund preparation");
     }
 
-    assertPaise(request.refundAmountPaise, 'Return refund amount');
+    assertPaise(request.refundAmountPaise, "Return refund amount");
     if (request.refundAmountPaise <= 0) {
-      throw badRequest('Return refund amount must be greater than zero');
+      throw badRequest("Return refund amount must be greater than zero");
     }
 
     const order = request.order;
@@ -164,7 +162,7 @@ export const prepareReturnRefund = async (
       where: {
         orderId: order.id,
         id: { not: request.id },
-        status: { in: ['REFUND_PENDING', 'COMPLETED'] },
+        status: { in: ["REFUND_PENDING", "COMPLETED"] },
       },
       include: { paymentRefund: true, manualRefund: true },
     });
@@ -188,36 +186,43 @@ export const prepareReturnRefund = async (
     let gatewayAmountPaise = 0;
     let manualAmountPaise = 0;
 
-    if (order.paymentMode === 'PREPAID') {
+    if (order.paymentMode === "PREPAID") {
       const capturedPayments = order.payments.filter(
         (payment) =>
-          payment.purpose === 'ORDER_PAYMENT' &&
+          payment.purpose === "ORDER_PAYMENT" &&
           isVerifiedCapturedPayment(payment),
       );
       if (capturedPayments.length !== 1) {
         throw badRequest(
-          'Prepaid refund requires exactly one captured, webhook-verified order payment',
+          "Prepaid refund requires exactly one captured, webhook-verified order payment",
         );
       }
       sourcePayment = capturedPayments[0];
       if (sourcePayment.amountPaise !== order.totalPaise) {
-        throw badRequest('Captured prepaid amount does not match the order total');
+        throw badRequest(
+          "Captured prepaid amount does not match the order total",
+        );
       }
       gatewayAmountPaise = request.refundAmountPaise;
       manualAmountPaise = 0;
 
-      if (priorGatewayAmountPaise + gatewayAmountPaise > sourcePayment.amountPaise) {
-        throw badRequest('Return refunds would exceed the captured prepaid amount');
+      if (
+        priorGatewayAmountPaise + gatewayAmountPaise >
+        sourcePayment.amountPaise
+      ) {
+        throw badRequest(
+          "Return refunds would exceed the captured prepaid amount",
+        );
       }
-    } else if (order.paymentMode === 'COD') {
+    } else if (order.paymentMode === "COD") {
       const deposits = order.payments.filter(
         (payment) =>
-          payment.purpose === 'COD_DEPOSIT' &&
+          payment.purpose === "COD_DEPOSIT" &&
           isVerifiedCapturedPayment(payment),
       );
       if (deposits.length !== 1) {
         throw badRequest(
-          'COD refund requires exactly one captured, webhook-verified deposit payment',
+          "COD refund requires exactly one captured, webhook-verified deposit payment",
         );
       }
       sourcePayment = deposits[0];
@@ -225,20 +230,24 @@ export const prepareReturnRefund = async (
 
       if (!collection || collection.amountPaise <= 0) {
         throw badRequest(
-          'COD refund cannot be prepared until the COD cash collection is recorded',
+          "COD refund cannot be prepared until the COD cash collection is recorded",
         );
       }
       if (
         sourcePayment.amountPaise !== order.codDepositPaise ||
         collection.amountPaise !== order.codBalancePaise
       ) {
-        throw badRequest('Recorded COD deposit or collection does not match the order');
+        throw badRequest(
+          "Recorded COD deposit or collection does not match the order",
+        );
       }
 
       const totalCollectedPaise =
         sourcePayment.amountPaise + collection.amountPaise;
       if (totalCollectedPaise !== order.totalPaise) {
-        throw badRequest('Verified COD deposit and recorded cash collection do not equal the order total');
+        throw badRequest(
+          "Verified COD deposit and recorded cash collection do not equal the order total",
+        );
       }
       const cumulativeReturnAmountPaise =
         priorReturnAmountPaise + request.refundAmountPaise;
@@ -255,17 +264,20 @@ export const prepareReturnRefund = async (
       if (
         gatewayAmountPaise < 0 ||
         manualAmountPaise < 0 ||
-        priorGatewayAmountPaise + gatewayAmountPaise > sourcePayment.amountPaise ||
+        priorGatewayAmountPaise + gatewayAmountPaise >
+          sourcePayment.amountPaise ||
         priorManualAmountPaise + manualAmountPaise > collection.amountPaise
       ) {
-        throw badRequest('COD refund allocation exceeds the original collected amounts');
+        throw badRequest(
+          "COD refund allocation exceeds the original collected amounts",
+        );
       }
     } else {
-      throw badRequest('Unsupported order payment mode for returns');
+      throw badRequest("Unsupported order payment mode for returns");
     }
 
-    assertPaise(gatewayAmountPaise, 'Gateway refund amount');
-    assertPaise(manualAmountPaise, 'Manual refund amount');
+    assertPaise(gatewayAmountPaise, "Gateway refund amount");
+    assertPaise(manualAmountPaise, "Manual refund amount");
 
     let paymentRefund: {
       id: string;
@@ -306,7 +318,7 @@ export const prepareReturnRefund = async (
           amountPaise: manualAmountPaise,
           // The transfer method is intentionally not chosen until the admin
           // actually makes the transfer. Stage 4 records UPI or BANK_TRANSFER.
-          method: 'PENDING',
+          method: "PENDING",
           idempotencyKey: `return-manual-${request.id}`,
         },
       });
@@ -320,12 +332,14 @@ export const prepareReturnRefund = async (
     }
 
     if (gatewayAmountPaise + manualAmountPaise !== request.refundAmountPaise) {
-      throw badRequest('Gateway and manual refund allocations do not equal the return amount');
+      throw badRequest(
+        "Gateway and manual refund allocations do not equal the return amount",
+      );
     }
 
     const updated = await tx.returnRequest.update({
       where: { id: request.id },
-      data: { status: 'REFUND_PENDING' },
+      data: { status: "REFUND_PENDING" },
     });
 
     return {
@@ -340,10 +354,10 @@ export const prepareReturnRefund = async (
 
 const updatePaymentRefundedTotal = async (paymentId: string) => {
   const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
-  if (!payment) throw notFound('Payment record not found');
+  if (!payment) throw notFound("Payment record not found");
 
   const total = await prisma.paymentRefund.aggregate({
-    where: { paymentId, status: 'PROCESSED' },
+    where: { paymentId, status: "PROCESSED" },
     _sum: { amountPaise: true },
   });
   const refundedPaise = total._sum.amountPaise ?? 0;
@@ -351,16 +365,19 @@ const updatePaymentRefundedTotal = async (paymentId: string) => {
   if (refundedPaise > payment.amountPaise) {
     logger.error(
       { paymentId, refundedPaise, capturedPaise: payment.amountPaise },
-      'Processed refunds exceed the captured payment amount',
+      "Processed refunds exceed the captured payment amount",
     );
-    throw badRequest('Processed refunds exceed the captured payment amount');
+    throw badRequest("Processed refunds exceed the captured payment amount");
   }
 
   if (refundedPaise > 0) {
     await prisma.payment.update({
       where: { id: paymentId },
       data: {
-        status: refundedPaise >= payment.amountPaise ? 'REFUNDED' : 'PARTIALLY_REFUNDED',
+        status:
+          refundedPaise >= payment.amountPaise
+            ? "REFUNDED"
+            : "PARTIALLY_REFUNDED",
       },
     });
   }
@@ -368,20 +385,22 @@ const updatePaymentRefundedTotal = async (paymentId: string) => {
 
 const updateOrderRefundedTotal = async (orderId: string) => {
   const order = await prisma.order.findUnique({ where: { id: orderId } });
-  if (!order) throw notFound('Order not found');
+  if (!order) throw notFound("Order not found");
 
   const returns = await prisma.returnRequest.findMany({
-    where: { orderId, status: { in: ['REFUND_PENDING', 'COMPLETED'] } },
+    where: { orderId, status: { in: ["REFUND_PENDING", "COMPLETED"] } },
     include: { paymentRefund: true, manualRefund: true },
   });
 
   const refundedPaise = returns.reduce((sum, row) => {
-    const gateway = row.paymentRefund?.status === 'PROCESSED'
-      ? row.paymentRefund.amountPaise
-      : 0;
-    const manual = row.manualRefund?.status === 'PROCESSED'
-      ? row.manualRefund.amountPaise
-      : 0;
+    const gateway =
+      row.paymentRefund?.status === "PROCESSED"
+        ? row.paymentRefund.amountPaise
+        : 0;
+    const manual =
+      row.manualRefund?.status === "PROCESSED"
+        ? row.manualRefund.amountPaise
+        : 0;
     return sum + gateway + manual;
   }, 0);
 
@@ -389,35 +408,127 @@ const updateOrderRefundedTotal = async (orderId: string) => {
     await prisma.order.update({
       where: { id: orderId },
       data: {
-        paymentStatus: refundedPaise >= order.totalPaise ? 'REFUNDED' : 'PARTIALLY_REFUNDED',
+        paymentStatus:
+          refundedPaise >= order.totalPaise ? "REFUNDED" : "PARTIALLY_REFUNDED",
       },
     });
   }
 };
 
+const markOrderReturnedIfFullyReturned = async (orderId: string) => {
+  await prisma.$transaction(async (tx) => {
+    // Serialize return completion checks for this order.
+    await tx.$queryRaw`
+      SELECT id FROM "Order"
+      WHERE id = ${orderId}
+      FOR UPDATE
+    `;
+
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      include: {
+        items: {
+          include: {
+            returnRequests: {
+              where: { status: "COMPLETED" },
+              select: { quantity: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!order || order.status !== "DELIVERED" || order.items.length === 0) {
+      return;
+    }
+
+    const fullyReturned = order.items.every((item) => {
+      const returnedQty = item.returnRequests.reduce(
+        (sum, request) => sum + request.quantity,
+        0,
+      );
+
+      return returnedQty >= item.quantity;
+    });
+
+    if (!fullyReturned) return;
+
+    if (!canTransitionOrderStatus(order.status, "RETURNED")) {
+      return;
+    }
+
+    await tx.order.update({
+      where: { id: orderId },
+      data: { status: "RETURNED" },
+    });
+
+    await tx.orderStatusEvent.create({
+      data: {
+        orderId,
+        fromStatus: "DELIVERED",
+        toStatus: "RETURNED",
+        note: "All ordered item quantities have been returned and refunds settled",
+      },
+    });
+  });
+};
+
 const completeReturnIfSettled = async (returnRequestId: string) => {
-  const request = await prisma.returnRequest.findUnique({
-    where: { id: returnRequestId },
-    include: { paymentRefund: true, manualRefund: true },
+  return prisma.$transaction(async (tx) => {
+    const request = await tx.returnRequest.findUnique({
+      where: { id: returnRequestId },
+      include: { paymentRefund: true, manualRefund: true },
+    });
+
+    if (!request || request.status === "COMPLETED") {
+      return request;
+    }
+
+    if (request.status !== "REFUND_PENDING") {
+      return request;
+    }
+
+    const hasGatewayLeg = request.paymentRefund !== null;
+    const hasManualLeg = request.manualRefund !== null;
+
+    if (!hasGatewayLeg && !hasManualLeg) {
+      throw badRequest("Cannot complete a return without refund records");
+    }
+
+    const gatewaySettled =
+      !hasGatewayLeg || request.paymentRefund!.status === "PROCESSED";
+
+    const manualSettled =
+      !hasManualLeg || request.manualRefund!.status === "PROCESSED";
+
+    if (!gatewaySettled || !manualSettled) {
+      return request;
+    }
+
+    const completion = await tx.returnRequest.updateMany({
+      where: {
+        id: returnRequestId,
+        status: "REFUND_PENDING",
+      },
+      data: { status: "COMPLETED" },
+    });
+
+    if (completion.count === 0) {
+      return tx.returnRequest.findUnique({
+        where: { id: returnRequestId },
+      });
+    }
+
+    return tx.returnRequest.findUnique({
+      where: { id: returnRequestId },
+    });
+  }).then(async (request) => {
+    if (request?.status === "COMPLETED") {
+      await markOrderReturnedIfFullyReturned(request.orderId);
+    }
+
+    return request;
   });
-  if (!request || request.status !== 'REFUND_PENDING') return request;
-
-  const hasGatewayLeg = request.paymentRefund !== null;
-  const hasManualLeg = request.manualRefund !== null;
-  if (!hasGatewayLeg && !hasManualLeg) {
-    throw badRequest('Cannot complete a return without refund records');
-  }
-
-  const gatewaySettled = !hasGatewayLeg || request.paymentRefund!.status === 'PROCESSED';
-  const manualSettled = !hasManualLeg || request.manualRefund!.status === 'PROCESSED';
-  if (!gatewaySettled || !manualSettled) return request;
-
-  await prisma.returnRequest.updateMany({
-    where: { id: returnRequestId, status: 'REFUND_PENDING' },
-    data: { status: 'COMPLETED' },
-  });
-
-  return prisma.returnRequest.findUnique({ where: { id: returnRequestId } });
 };
 
 const applyGatewayResult = async (
@@ -427,41 +538,93 @@ const applyGatewayResult = async (
   const providerStatus = result.status.toUpperCase();
   let finalStatus: GatewayRefundStatus;
 
-  if (providerStatus === 'PROCESSED' && result.providerRefundId) {
-    finalStatus = 'PROCESSED';
-  } else if (providerStatus === 'FAILED') {
-    finalStatus = 'FAILED';
+  if (providerStatus === "PROCESSED" && result.providerRefundId) {
+    finalStatus = "PROCESSED";
+  } else if (providerStatus === "FAILED") {
+    finalStatus = "FAILED";
   } else if (result.providerRefundId) {
-    finalStatus = 'PENDING';
+    finalStatus = "PENDING";
   } else {
-    // Never treat a provider response without a durable refund ID as proof
-    // that money moved, even if its status string says PROCESSED.
-    finalStatus = 'UNKNOWN';
+    finalStatus = "UNKNOWN";
   }
 
-  const refund = await prisma.paymentRefund.update({
-    where: { id: refundId },
+  const where = {
+    id: refundId,
+    status: {
+      notIn: ["PROCESSED", "FAILED"],
+    },
+    ...(result.providerRefundId
+      ? {
+          OR: [
+            { providerRefundId: null },
+            { providerRefundId: result.providerRefundId },
+          ],
+        }
+      : {}),
+  };
+
+  const update = await prisma.paymentRefund.updateMany({
+    where,
     data: {
       status: finalStatus,
       providerRefundId: result.providerRefundId ?? undefined,
-      processedAt: finalStatus === 'PROCESSED' ? new Date() : null,
+      processedAt: finalStatus === "PROCESSED" ? new Date() : null,
       errorMessage:
-        finalStatus === 'UNKNOWN'
-          ? 'Provider response did not include a refund ID; manual reconciliation required'
-          : finalStatus === 'FAILED'
-            ? 'Provider reported refund failure'
+        finalStatus === "UNKNOWN"
+          ? "Provider response did not include a refund ID; manual reconciliation required"
+          : finalStatus === "FAILED"
+            ? "Provider reported refund failure"
             : null,
     },
+  });
+
+  const refund = await prisma.paymentRefund.findUnique({
+    where: { id: refundId },
     include: { payment: true, returnRequest: true },
   });
 
-  if (finalStatus === 'PROCESSED') {
-    await updatePaymentRefundedTotal(refund.paymentId);
-    await updateOrderRefundedTotal(refund.returnRequest!.orderId);
-    await completeReturnIfSettled(refund.returnRequestId!);
+  if (!refund) {
+    throw notFound("Refund record not found");
   }
 
-  return { status: finalStatus, providerRefundId: refund.providerRefundId };
+  if (
+    result.providerRefundId &&
+    refund.providerRefundId &&
+    refund.providerRefundId !== result.providerRefundId
+  ) {
+    throw badRequest(
+      "Provider refund ID conflicts with the recorded refund ID",
+    );
+  }
+
+  // Another request may already have finalized this refund.
+  // Never allow a stale response to overwrite a terminal state.
+  if (update.count === 0) {
+    logger.info(
+      {
+        refundId,
+        currentStatus: refund.status,
+        attemptedStatus: finalStatus,
+      },
+      "Refund reconciliation skipped because the refund was already updated",
+    );
+  }
+
+  // Reconcile dependent totals even when the refund was already
+  // PROCESSED. This also makes recovery safe after interrupted updates.
+  if (refund.status === "PROCESSED") {
+    await updatePaymentRefundedTotal(refund.paymentId);
+
+    if (refund.returnRequestId && refund.returnRequest) {
+      await updateOrderRefundedTotal(refund.returnRequest.orderId);
+      await completeReturnIfSettled(refund.returnRequestId);
+    }
+  }
+
+  return {
+    status: refund.status,
+    providerRefundId: refund.providerRefundId,
+  };
 };
 
 /** Submit one previously prepared gateway leg. Safe to call repeatedly. */
@@ -470,25 +633,33 @@ export const processReturnGatewayRefund = async (returnRequestId: string) => {
     where: { returnRequestId },
     include: { payment: true, returnRequest: true },
   });
-  if (!refund) return { status: 'NOT_REQUIRED' as const };
-  if (refund.status === 'PROCESSED') return { status: 'PROCESSED' as const };
+  if (!refund) return { status: "NOT_REQUIRED" as const };
+  if (refund.status === "PROCESSED") return { status: "PROCESSED" as const };
 
-  if (refund.status === 'PENDING' || refund.status === 'UNKNOWN') {
+  if (refund.status === "PENDING" || refund.status === "UNKNOWN") {
     if (!refund.providerRefundId) {
-      return { status: refund.status, action: 'MANUAL_RECONCILIATION_REQUIRED' as const };
+      return {
+        status: refund.status,
+        action: "MANUAL_RECONCILIATION_REQUIRED" as const,
+      };
     }
     return reconcileReturnGatewayRefund(returnRequestId);
   }
 
-  if (refund.status !== 'INITIATED') {
+  if (refund.status !== "INITIATED") {
     return { status: refund.status };
   }
 
   if (!isVerifiedCapturedPayment(refund.payment)) {
-    throw badRequest('Gateway refund requires a captured, webhook-verified source payment');
+    throw badRequest(
+      "Gateway refund requires a captured, webhook-verified source payment",
+    );
   }
-  if (refund.amountPaise <= 0 || refund.amountPaise > refund.payment.amountPaise) {
-    throw badRequest('Invalid gateway refund amount');
+  if (
+    refund.amountPaise <= 0 ||
+    refund.amountPaise > refund.payment.amountPaise
+  ) {
+    throw badRequest("Invalid gateway refund amount");
   }
 
   const reserved = await prisma.paymentRefund.aggregate({
@@ -499,20 +670,25 @@ export const processReturnGatewayRefund = async (returnRequestId: string) => {
     },
     _sum: { amountPaise: true },
   });
-  if ((reserved._sum.amountPaise ?? 0) + refund.amountPaise > refund.payment.amountPaise) {
-    throw badRequest('Gateway refunds would exceed the captured payment amount');
+  if (
+    (reserved._sum.amountPaise ?? 0) + refund.amountPaise >
+    refund.payment.amountPaise
+  ) {
+    throw badRequest(
+      "Gateway refunds would exceed the captured payment amount",
+    );
   }
 
   const claim = await prisma.paymentRefund.updateMany({
-    where: { id: refund.id, status: 'INITIATED' },
-    data: { status: 'PROCESSING', errorMessage: null },
+    where: { id: refund.id, status: "INITIATED" },
+    data: { status: "PROCESSING", errorMessage: null },
   });
   if (claim.count !== 1) {
     const latest = await prisma.paymentRefund.findUnique({
       where: { id: refund.id },
       select: { status: true, providerRefundId: true },
     });
-    return { status: latest?.status ?? 'UNKNOWN' };
+    return { status: latest?.status ?? "UNKNOWN" };
   }
 
   try {
@@ -523,16 +699,20 @@ export const processReturnGatewayRefund = async (returnRequestId: string) => {
     );
     return applyGatewayResult(refund.id, result);
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown gateway refund error';
+    const message =
+      error instanceof Error ? error.message : "Unknown gateway refund error";
     await prisma.paymentRefund.updateMany({
-      where: { id: refund.id, status: 'PROCESSING' },
-      data: { status: 'UNKNOWN', errorMessage: message.slice(0, 1000) },
+      where: { id: refund.id, status: "PROCESSING" },
+      data: { status: "UNKNOWN", errorMessage: message.slice(0, 1000) },
     });
     logger.error(
       { returnRequestId, paymentRefundId: refund.id, error: message },
-      'Return gateway refund outcome is uncertain; automatic resubmission is blocked',
+      "Return gateway refund outcome is uncertain; automatic resubmission is blocked",
     );
-    return { status: 'UNKNOWN' as const, action: 'MANUAL_RECONCILIATION_REQUIRED' as const };
+    return {
+      status: "UNKNOWN" as const,
+      action: "MANUAL_RECONCILIATION_REQUIRED" as const,
+    };
   }
 };
 
@@ -545,22 +725,31 @@ export const reconcileReturnGatewayRefund = async (returnRequestId: string) => {
     where: { returnRequestId },
     include: { returnRequest: true },
   });
-  if (!refund) return { status: 'NOT_REQUIRED' as const };
-  if (refund.status === 'PROCESSED') return { status: 'PROCESSED' as const };
+  if (!refund) return { status: "NOT_REQUIRED" as const };
+  if (refund.status === "PROCESSED") return { status: "PROCESSED" as const };
   if (!refund.providerRefundId) {
-    return { status: refund.status, action: 'MANUAL_RECONCILIATION_REQUIRED' as const };
+    return {
+      status: refund.status,
+      action: "MANUAL_RECONCILIATION_REQUIRED" as const,
+    };
   }
 
   try {
     const result = await paymentService.fetchRefund(refund.providerRefundId);
     return applyGatewayResult(refund.id, result);
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown refund lookup error';
+    const message =
+      error instanceof Error ? error.message : "Unknown refund lookup error";
     logger.error(
-      { returnRequestId, paymentRefundId: refund.id, providerRefundId: refund.providerRefundId, error: message },
-      'Return gateway refund reconciliation failed',
+      {
+        returnRequestId,
+        paymentRefundId: refund.id,
+        providerRefundId: refund.providerRefundId,
+        error: message,
+      },
+      "Return gateway refund reconciliation failed",
     );
-    return { status: refund.status, action: 'RETRY_RECONCILIATION' as const };
+    return { status: refund.status, action: "RETRY_RECONCILIATION" as const };
   }
 };
 
@@ -575,29 +764,38 @@ export const attachProviderRefundIdForReconciliation = async (
 ) => {
   const normalizedId = providerRefundId.trim();
   if (normalizedId.length < 6 || normalizedId.length > 128) {
-    throw badRequest('A valid provider refund ID is required');
+    throw badRequest("A valid provider refund ID is required");
   }
 
   const refund = await prisma.paymentRefund.findUnique({
     where: { returnRequestId },
     include: { payment: true },
   });
-  if (!refund) throw notFound('Gateway refund record not found');
-  if (refund.status === 'PROCESSED') {
-    if (refund.providerRefundId === normalizedId) return { status: 'PROCESSED' as const };
-    throw badRequest('A different provider refund ID is already recorded for this refund');
+  if (!refund) throw notFound("Gateway refund record not found");
+  if (refund.status === "PROCESSED") {
+    if (refund.providerRefundId === normalizedId)
+      return { status: "PROCESSED" as const };
+    throw badRequest(
+      "A different provider refund ID is already recorded for this refund",
+    );
   }
   if (refund.providerRefundId && refund.providerRefundId !== normalizedId) {
-    throw badRequest('A different provider refund ID is already recorded for this refund');
+    throw badRequest(
+      "A different provider refund ID is already recorded for this refund",
+    );
   }
-  const validProviderId = refund.payment.provider === 'razorpay'
-    ? /^rfnd_[a-zA-Z0-9]+$/.test(normalizedId)
-    : refund.payment.provider === 'mock'
-      ? /^mock_refund_[a-zA-Z0-9_-]+$/.test(normalizedId)
-      : normalizedId.length >= 6;
-  if (!validProviderId) throw badRequest('Provider refund ID format is invalid');
-  if (!['UNKNOWN', 'PROCESSING', 'PENDING'].includes(refund.status)) {
-    throw badRequest(`Provider refund ID cannot be attached from status ${refund.status}`);
+  const validProviderId =
+    refund.payment.provider === "razorpay"
+      ? /^rfnd_[a-zA-Z0-9]+$/.test(normalizedId)
+      : refund.payment.provider === "mock"
+        ? /^mock_refund_[a-zA-Z0-9_-]+$/.test(normalizedId)
+        : normalizedId.length >= 6;
+  if (!validProviderId)
+    throw badRequest("Provider refund ID format is invalid");
+  if (!["UNKNOWN", "PROCESSING", "PENDING"].includes(refund.status)) {
+    throw badRequest(
+      `Provider refund ID cannot be attached from status ${refund.status}`,
+    );
   }
 
   const attached = await prisma.paymentRefund.updateMany({
@@ -608,7 +806,7 @@ export const attachProviderRefundIdForReconciliation = async (
     },
     data: {
       providerRefundId: normalizedId,
-      status: 'PENDING',
+      status: "PENDING",
       errorMessage: null,
     },
   });
@@ -618,7 +816,7 @@ export const attachProviderRefundIdForReconciliation = async (
       select: { providerRefundId: true, status: true },
     });
     if (latest?.providerRefundId !== normalizedId) {
-      throw badRequest('Refund reconciliation was updated by another admin');
+      throw badRequest("Refund reconciliation was updated by another admin");
     }
   }
 
@@ -634,54 +832,64 @@ export const confirmManualReturnRefund = async (input: {
 }) => {
   const transactionReference = input.transactionReference.trim();
   if (transactionReference.length < 3 || transactionReference.length > 128) {
-    throw badRequest('A valid UPI UTR or bank transaction reference is required');
+    throw badRequest(
+      "A valid UPI UTR or bank transaction reference is required",
+    );
   }
-  if (!input.processedBy.trim()) throw badRequest('The admin user is required');
+  if (!input.processedBy.trim()) throw badRequest("The admin user is required");
 
   const manualRefund = await prisma.manualRefund.findUnique({
     where: { returnRequestId: input.returnRequestId },
     include: { returnRequest: true },
   });
-  if (!manualRefund) throw notFound('Manual refund record not found');
+  if (!manualRefund) throw notFound("Manual refund record not found");
 
-  if (manualRefund.status === 'PROCESSED') {
+  if (manualRefund.status === "PROCESSED") {
     if (
       manualRefund.method === input.method &&
       manualRefund.transactionReference === transactionReference
     ) {
-      return { status: 'PROCESSED' as const, id: manualRefund.id };
+      return { status: "PROCESSED" as const, id: manualRefund.id };
     }
-    throw badRequest('Manual refund is already processed with different transfer details');
+    throw badRequest(
+      "Manual refund is already processed with different transfer details",
+    );
   }
-  if (manualRefund.status !== 'INITIATED') {
-    throw badRequest(`Manual refund cannot be confirmed from status ${manualRefund.status}`);
+  if (manualRefund.status !== "INITIATED") {
+    throw badRequest(
+      `Manual refund cannot be confirmed from status ${manualRefund.status}`,
+    );
   }
 
   const update = await prisma.manualRefund.updateMany({
-    where: { id: manualRefund.id, status: 'INITIATED' },
+    where: { id: manualRefund.id, status: "INITIATED" },
     data: {
       method: input.method,
       transactionReference,
       processedBy: input.processedBy,
       processedAt: new Date(),
-      status: 'PROCESSED',
+      status: "PROCESSED",
       failureReason: null,
     },
   });
   if (update.count !== 1) {
-    const latest = await prisma.manualRefund.findUnique({ where: { id: manualRefund.id } });
+    const latest = await prisma.manualRefund.findUnique({
+      where: { id: manualRefund.id },
+    });
     if (
-      latest?.status === 'PROCESSED' &&
+      latest?.status === "PROCESSED" &&
       latest.method === input.method &&
       latest.transactionReference === transactionReference
     ) {
-      return { status: 'PROCESSED' as const, id: manualRefund.id };
+      return { status: "PROCESSED" as const, id: manualRefund.id };
     }
-    throw badRequest('Manual refund was changed by another admin; refresh and try again');
+    throw badRequest(
+      "Manual refund was changed by another admin; refresh and try again",
+    );
   }
 
   await updateOrderRefundedTotal(manualRefund.returnRequest.orderId);
   await completeReturnIfSettled(input.returnRequestId);
 
-  return { status: 'PROCESSED' as const, id: manualRefund.id };
+  return { status: "PROCESSED" as const, id: manualRefund.id };
 };

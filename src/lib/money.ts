@@ -3,7 +3,7 @@
 
 export const rupeesToPaise = (rupees: number): number => {
   if (!Number.isInteger(rupees)) {
-    throw new Error('Rupee amounts must be integers, got ' + rupees);
+    throw new Error("Rupee amounts must be integers, got " + rupees);
   }
   return rupees * 100;
 };
@@ -28,19 +28,27 @@ export const DEFAULT_SHIPPING_RULE: ShippingRule = {
 // Shipping is evaluated on the PRE-DISCOUNT merchandise subtotal (the same
 // rule the storefront has always displayed). A FREE_SHIPPING coupon can
 // zero the shipping charge itself.
-export const shippingPaiseFor = (subtotalPaise: number, rule: ShippingRule = DEFAULT_SHIPPING_RULE): number =>
+export const shippingPaiseFor = (
+  subtotalPaise: number,
+  rule: ShippingRule = DEFAULT_SHIPPING_RULE,
+): number =>
   subtotalPaise >= rule.freeShippingThresholdPaise ? 0 : rule.flatShippingPaise;
 
 // Backwards-compatible helper for the previous constant-based call sites.
-export const FREE_SHIPPING_THRESHOLD_PAISE = DEFAULT_SHIPPING_RULE.freeShippingThresholdPaise;
+export const FREE_SHIPPING_THRESHOLD_PAISE =
+  DEFAULT_SHIPPING_RULE.freeShippingThresholdPaise;
 export const FLAT_SHIPPING_PAISE = DEFAULT_SHIPPING_RULE.flatShippingPaise;
-export const shippingPaise = (subtotalPaise: number): number => shippingPaiseFor(subtotalPaise);
+export const shippingPaise = (subtotalPaise: number): number =>
+  shippingPaiseFor(subtotalPaise);
 
 export const computeTotals = (
   lines: { unitPricePaise: number; quantity: number }[],
   rule: ShippingRule = DEFAULT_SHIPPING_RULE,
 ) => {
-  const subtotalPaise = lines.reduce((acc, l) => acc + l.unitPricePaise * l.quantity, 0);
+  const subtotalPaise = lines.reduce(
+    (acc, l) => acc + l.unitPricePaise * l.quantity,
+    0,
+  );
   const shipping = shippingPaiseFor(subtotalPaise, rule);
   // DTC intra-state GST can be added here later; kept 0 for launch.
   const taxPaise = 0;
@@ -60,8 +68,17 @@ export const applyDiscountToTotals = (
   totals: { subtotalPaise: number; shippingPaise: number; taxPaise: number },
   discountPaise: number,
 ) => {
-  const safeDiscount = Math.max(0, Math.min(discountPaise, totals.subtotalPaise));
-  const totalPaise = Math.max(0, totals.subtotalPaise - safeDiscount + totals.shippingPaise + totals.taxPaise);
+  const safeDiscount = Math.max(
+    0,
+    Math.min(discountPaise, totals.subtotalPaise),
+  );
+  const totalPaise = Math.max(
+    0,
+    totals.subtotalPaise -
+      safeDiscount +
+      totals.shippingPaise +
+      totals.taxPaise,
+  );
   return {
     ...totals,
     discountPaise: safeDiscount,

@@ -58,6 +58,14 @@ const envSchema = z.object({
   SHIPROCKET_PASSWORD: z.string().optional().default(""),
   SHIPROCKET_PICKUP_LOCATION: z.string().optional().default(""),
   SHIPROCKET_WEBHOOK_TOKEN: z.string().optional().default(""),
+  // ---- Scheduled jobs ----
+  CRON_SECRET: z
+    .string()
+    .optional()
+    .default("")
+    .refine((value) => value.length === 0 || value.length >= 32, {
+      message: "CRON_SECRET must be empty or at least 32 characters",
+    }),
 
   SHIPROCKET_PICKUP_PINCODE: z
     .string()

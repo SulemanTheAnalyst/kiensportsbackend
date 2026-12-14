@@ -1,5 +1,5 @@
-import { env, isProd } from '../../config/env';
-import { logger } from '../../lib/logger';
+import { env, isProd } from "../../config/env";
+import { logger } from "../../lib/logger";
 
 // Email is optional infrastructure: the API must boot and serve checkout,
 // auth and catalog even when Resend is not configured (local dev, CI).
@@ -14,9 +14,9 @@ export interface EmailStatus {
 
 export const emailStatus = (): EmailStatus => {
   const issues: string[] = [];
-  if (!env.RESEND_API_KEY) issues.push('RESEND_API_KEY missing');
-  if (!env.RESEND_WEBHOOK_SECRET) issues.push('RESEND_WEBHOOK_SECRET missing');
-  if (!env.SUPPORT_EMAIL) issues.push('SUPPORT_EMAIL missing');
+  if (!env.RESEND_API_KEY) issues.push("RESEND_API_KEY missing");
+  if (!env.RESEND_WEBHOOK_SECRET) issues.push("RESEND_WEBHOOK_SECRET missing");
+  if (!env.SUPPORT_EMAIL) issues.push("SUPPORT_EMAIL missing");
   return {
     sendingConfigured: !!env.RESEND_API_KEY,
     inboundConfigured: !!env.RESEND_WEBHOOK_SECRET,
@@ -27,11 +27,11 @@ export const emailStatus = (): EmailStatus => {
 // One-time production warning (values are never logged).
 if (isProd && !env.RESEND_API_KEY) {
   logger.warn(
-    'Transactional email is DISABLED in production: RESEND_API_KEY is not set. Order/contact/password-reset emails will not be sent.',
+    "Transactional email is DISABLED in production: RESEND_API_KEY is not set. Order/contact/password-reset emails will not be sent.",
   );
 }
 if (isProd && !env.RESEND_WEBHOOK_SECRET) {
   logger.warn(
-    'Resend inbound webhook is DISABLED in production: RESEND_WEBHOOK_SECRET is not set. Inbound email deliveries will be rejected.',
+    "Resend inbound webhook is DISABLED in production: RESEND_WEBHOOK_SECRET is not set. Inbound email deliveries will be rejected.",
   );
 }

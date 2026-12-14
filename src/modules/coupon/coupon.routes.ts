@@ -1,13 +1,13 @@
-import { Router } from 'express';
-import { z } from 'zod';
-import { prisma } from '../../lib/prisma';
-import { validate } from '../../middleware/validate';
-import { optionalAuth } from '../../middleware/auth';
-import { apiLimiter } from '../../middleware/errorHandler';
-import { ApiError, badRequest } from '../../lib/errors';
-import { paiseToRupees } from '../../lib/money';
-import { getOrCreateCart } from '../cart/cart.session';
-import { getShippingRule } from '../settings/settings.service';
+import { Router } from "express";
+import { z } from "zod";
+import { prisma } from "../../lib/prisma";
+import { validate } from "../../middleware/validate";
+import { optionalAuth } from "../../middleware/auth";
+import { apiLimiter } from "../../middleware/errorHandler";
+import { ApiError, badRequest } from "../../lib/errors";
+import { paiseToRupees } from "../../lib/money";
+import { getOrCreateCart } from "../cart/cart.session";
+import { getShippingRule } from "../settings/settings.service";
 import {
   checkCustomerEligibility,
   evaluateCoupon,
@@ -15,7 +15,7 @@ import {
   findCouponByCode,
   toPublicCoupon,
   totalsWithCoupon,
-} from './coupon.service';
+} from "./coupon.service";
 
 // Public coupon endpoints. Only ACTIVE, PUBLIC, currently-valid coupons with
 // remaining usage are ever listed; private campaigns and internal fields
@@ -27,13 +27,14 @@ export const couponRouter = Router();
 couponRouter.use(optionalAuth);
 
 // Public listing for storefront promo sections / product pages.
-couponRouter.get('/', async (req, res) => {
+couponRouter.get("/", async (req, res) => {
   const now = new Date();
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(20, Math.max(1, Number(req.query.limit) || 10));
   // Optional product filter: ?productId=... returns coupons applicable to
   // that product (either unrestricted or explicitly including it).
-  const productId = typeof req.query.productId === 'string' ? req.query.productId : undefined;
+  const productId =
+    typeof req.query.productId === "string" ? req.query.productId : undefined;
 
   const coupons = await prisma.coupon.findMany({
     where: {
@@ -43,15 +44,19 @@ couponRouter.get('/', async (req, res) => {
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     },
     include: { products: { select: { productId: true } } },
-    orderBy: [{ displayPriority: 'desc' }, { createdAt: 'desc' }],
+    orderBy: [{ displayPriority: "desc" }, { createdAt: "desc" }],
     take: 60,
   });
 
   // Hide exhausted coupons and (when filtered) non-applicable ones.
   const visible = coupons.filter((c) => {
-    if (c.totalUsageLimit !== null && c.timesUsed >= c.totalUsageLimit) return false;
+    if (c.totalUsageLimit !== null && c.timesUsed >= c.totalUsageLimit)
+      return false;
     if (!productId) return true;
-    return c.products.length === 0 || c.products.some((p) => p.productId === productId);
+    return (
+      c.products.length === 0 ||
+      c.products.some((p) => p.productId === productId)
+    );
   });
 
   res.json({
@@ -66,15 +71,15 @@ couponRouter.get('/', async (req, res) => {
 // Returns the calculated discount and authoritative totals, or a typed
 // error. Rate limited to prevent code enumeration.
 couponRouter.post(
-  '/validate',
+  "/validate",
   apiLimiter(10 * 60_000, 30),
   validate({ body: z.object({ code: z.string().min(2).max(40) }) }),
   async (req, res) => {
     const coupon = await findCouponByCode(req.body.code);
-    if (!coupon) throw badRequest('That coupon code does not exist.');
+    if (!coupon) throw badRequest("That coupon code does not exist.");
 
     const cart = await getOrCreateCart(req);
-    if (cart.items.length === 0) throw badRequest('Your bag is empty.');
+    if (cart.items.length === 0) throw badRequest("Your bag is empty.");
 
     const shippingRule = await getShippingRule();
     const lines = cart.items.map((i) => ({
@@ -83,28 +88,48 @@ couponRouter.post(
       quantity: i.quantity,
       unitPricePaise: i.variant.pricePaise ?? i.variant.product.pricePaise,
     }));
-    const subtotalPaise = lines.reduce((a, l) => a + l.unitPricePaise * l.quantity, 0);
+    const subtotalPaise = lines.reduce(
+      (a, l) => a + l.unitPricePaise * l.quantity,
+      0,
+    );
 
-    const evaluation = await evaluateCoupon(coupon.id, { items: lines }, { userId: req.user?.sub ?? null, email: '' }, shippingRule);
+    const evaluation = await evaluateCoupon(
+      coupon.id,
+      { items: lines },
+      { userId: req.user?.sub ?? null, email: "" },
+      shippingRule,
+    );
     if (!evaluation.ok) throw evaluationToApiError(evaluation);
 
     // Customer eligibility needs the email; guests only get order-history
     // based checks on their (not yet known) email, so skip for guests here -
     // it is enforced at order creation where the email is known.
     if (req.user?.sub) {
-      const user = await prisma.user.findUnique({ where: { id: req.user.sub } });
+      const user = await prisma.user.findUnique({
+        where: { id: req.user.sub },
+      });
       if (user) {
-        const ineligible = await checkCustomerEligibility(prisma, coupon, { userId: user.id, email: user.email });
+        const ineligible = await checkCustomerEligibility(prisma, coupon, {
+          userId: user.id,
+          email: user.email,
+        });
         if (ineligible) throw evaluationToApiError(ineligible);
       }
     }
 
-    const shipping = subtotalPaise >= shippingRule.freeShippingThresholdPaise ? 0 : shippingRule.flatShippingPaise;
+    const shipping =
+      subtotalPaise >= shippingRule.freeShippingThresholdPaise
+        ? 0
+        : shippingRule.flatShippingPaise;
     const totals = totalsWithCoupon({
       subtotalPaise,
       shippingPaise: shipping,
       taxPaise: 0,
-      coupon: { code: evaluation.code, discountPaise: evaluation.discountPaise, freeShipping: evaluation.freeShipping },
+      coupon: {
+        code: evaluation.code,
+        discountPaise: evaluation.discountPaise,
+        freeShipping: evaluation.freeShipping,
+      },
     });
 
     res.json({
@@ -113,8 +138,12 @@ couponRouter.post(
           code: evaluation.code,
           discountType: evaluation.discountType,
           description: evaluation.description,
-          minimumOrderRupees: coupon.minimumOrderPaise ? Math.ceil(coupon.minimumOrderPaise / 100) : null,
-          maximumDiscountRupees: coupon.maximumDiscountPaise ? Math.ceil(coupon.maximumDiscountPaise / 100) : null,
+          minimumOrderRupees: coupon.minimumOrderPaise
+            ? Math.ceil(coupon.minimumOrderPaise / 100)
+            : null,
+          maximumDiscountRupees: coupon.maximumDiscountPaise
+            ? Math.ceil(coupon.maximumDiscountPaise / 100)
+            : null,
           expiresAt: coupon.expiresAt,
         },
         // Authoritative totals (rupees) for the checkout summary display.
@@ -130,5 +159,9 @@ couponRouter.post(
 
 const evaluationToApiError = (evaluation: CouponEvaluation): ApiError =>
   evaluation.ok
-    ? new ApiError(500, 'COUPON_ERROR', 'Coupon evaluation failed unexpectedly.')
+    ? new ApiError(
+        500,
+        "COUPON_ERROR",
+        "Coupon evaluation failed unexpectedly.",
+      )
     : new ApiError(400, evaluation.code, evaluation.message);

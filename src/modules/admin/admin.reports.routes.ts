@@ -1,8 +1,8 @@
-import { Router } from 'express';
-import { Prisma } from '@prisma/client';
-import { prisma } from '../../lib/prisma';
-import { notFound } from '../../lib/errors';
-import { requireAuth, requireRole } from '../../middleware/auth';
+import { Router } from "express";
+import { Prisma } from "@prisma/client";
+import { prisma } from "../../lib/prisma";
+import { notFound } from "../../lib/errors";
+import { requireAuth, requireRole } from "../../middleware/auth";
 
 /**
  * Admin read-side / analytics endpoints.
@@ -22,19 +22,26 @@ import { requireAuth, requireRole } from '../../middleware/auth';
  *   daily volume makes this large).
  */
 export const adminReportsRouter = Router();
-adminReportsRouter.use(requireAuth, requireRole('ADMIN'));
+adminReportsRouter.use(requireAuth, requireRole("ADMIN"));
 
 const paiseToRupees = (p: number) => Math.round(p) / 100;
 
-const pageParams = (req: { query: Record<string, unknown> }, maxLimit = 60, defLimit = 25) => {
+const pageParams = (
+  req: { query: Record<string, unknown> },
+  maxLimit = 60,
+  defLimit = 25,
+) => {
   const page = Math.max(1, Number(req.query.page) || 1);
-  const limit = Math.min(maxLimit, Math.max(1, Number(req.query.limit) || defLimit));
+  const limit = Math.min(
+    maxLimit,
+    Math.max(1, Number(req.query.limit) || defLimit),
+  );
   return { page, limit, skip: (page - 1) * limit };
 };
 
 // ---------------- Dashboard summary ----------------
 
-adminReportsRouter.get('/dashboard/summary', async (_req, res) => {
+adminReportsRouter.get("/dashboard/summary", async (_req, res) => {
   const since = new Date();
   since.setDate(since.getDate() - 30);
   since.setHours(0, 0, 0, 0);
@@ -53,44 +60,57 @@ adminReportsRouter.get('/dashboard/summary', async (_req, res) => {
     salesRows,
   ] = await Promise.all([
     prisma.order.count(),
-    prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
+    prisma.order.groupBy({ by: ["status"], _count: { _all: true } }),
     prisma.product.count(),
-    prisma.product.count({ where: { status: 'ACTIVE' } }),
+    prisma.product.count({ where: { status: "ACTIVE" } }),
     prisma.user.count(),
     prisma.order.aggregate({
-      where: { paymentStatus: 'PAID', status: { not: 'CANCELLED' } },
+      where: { paymentStatus: "PAID", status: { not: "CANCELLED" } },
       _sum: { totalPaise: true },
       _count: { _all: true },
     }),
-    prisma.refund.aggregate({ where: { status: 'PROCESSED' }, _sum: { amountPaise: true } }),
+    prisma.refund.aggregate({
+      where: { status: "PROCESSED" },
+      _sum: { amountPaise: true },
+    }),
     prisma.inventory.findMany({
-      where: { availableQty: { lte: prisma.inventory.fields.lowStockThreshold } },
-      include: { variant: { include: { product: { select: { name: true, slug: true } } } } },
-      orderBy: { availableQty: 'asc' },
+      where: {
+        availableQty: { lte: prisma.inventory.fields.lowStockThreshold },
+      },
+      include: {
+        variant: {
+          include: { product: { select: { name: true, slug: true } } },
+        },
+      },
+      orderBy: { availableQty: "asc" },
       take: 10,
     }),
     prisma.order.findMany({
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
       take: 10,
       select: {
-        orderNumber: true, email: true, status: true, paymentStatus: true,
-        totalPaise: true, createdAt: true,
+        orderNumber: true,
+        email: true,
+        status: true,
+        paymentStatus: true,
+        totalPaise: true,
+        createdAt: true,
       },
     }),
     prisma.orderItem.groupBy({
-      by: ['variantId'],
+      by: ["variantId"],
       where: {
         variantId: { not: null },
-        order: { paymentStatus: 'PAID', status: { not: 'CANCELLED' } },
+        order: { paymentStatus: "PAID", status: { not: "CANCELLED" } },
       },
       _sum: { quantity: true, lineTotalPaise: true },
-      orderBy: { _sum: { quantity: 'desc' } },
+      orderBy: { _sum: { quantity: "desc" } },
       take: 5,
     }),
     prisma.order.findMany({
       where: {
-        paymentStatus: 'PAID',
-        status: { not: 'CANCELLED' },
+        paymentStatus: "PAID",
+        status: { not: "CANCELLED" },
         createdAt: { gte: since },
       },
       select: { createdAt: true, totalPaise: true },
@@ -98,7 +118,9 @@ adminReportsRouter.get('/dashboard/summary', async (_req, res) => {
   ]);
 
   // Resolve best sellers to product names.
-  const variantIds = bestSellerRows.map((r) => r.variantId).filter((v): v is string => v !== null);
+  const variantIds = bestSellerRows
+    .map((r) => r.variantId)
+    .filter((v): v is string => v !== null);
   const variants = await prisma.productVariant.findMany({
     where: { id: { in: variantIds } },
     include: { product: { select: { name: true, slug: true } } },
@@ -108,7 +130,10 @@ adminReportsRouter.get('/dashboard/summary', async (_req, res) => {
   const grossSalesPaise = paidOrdersAgg._sum.totalPaise ?? 0;
   const refundsPaise = refundsAgg._sum.amountPaise ?? 0;
 
-  const byDay = new Map<string, { date: string; orders: number; revenuePaise: number }>();
+  const byDay = new Map<
+    string,
+    { date: string; orders: number; revenuePaise: number }
+  >();
   for (const o of salesRows) {
     const date = o.createdAt.toISOString().slice(0, 10);
     const entry = byDay.get(date) ?? { date, orders: 0, revenuePaise: 0 };
@@ -121,7 +146,8 @@ adminReportsRouter.get('/dashboard/summary', async (_req, res) => {
   let pendingFulfilment = 0;
   for (const row of ordersByStatusRows) {
     ordersByStatus[row.status] = row._count._all;
-    if (row.status === 'CONFIRMED' || row.status === 'PROCESSING') pendingFulfilment += row._count._all;
+    if (row.status === "CONFIRMED" || row.status === "PROCESSING")
+      pendingFulfilment += row._count._all;
   }
 
   res.json({
@@ -156,18 +182,20 @@ adminReportsRouter.get('/dashboard/summary', async (_req, res) => {
         const v = r.variantId ? variantById.get(r.variantId) : undefined;
         return {
           productId: v?.productId ?? null,
-          productName: v?.product.name ?? 'Unknown product',
+          productName: v?.product.name ?? "Unknown product",
           productSlug: v?.product.slug ?? null,
           sku: v?.sku ?? null,
           unitsSold: r._sum.quantity ?? 0,
           revenue: paiseToRupees(r._sum.lineTotalPaise ?? 0),
         };
       }),
-      salesByDay: Array.from(byDay.values()).sort((a, b) => a.date.localeCompare(b.date)).map((d) => ({
-        date: d.date,
-        orders: d.orders,
-        revenue: paiseToRupees(d.revenuePaise),
-      })),
+      salesByDay: Array.from(byDay.values())
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .map((d) => ({
+          date: d.date,
+          orders: d.orders,
+          revenue: paiseToRupees(d.revenuePaise),
+        })),
       lowStockItems: lowStock.map((i) => ({
         sku: i.variant.sku,
         product: i.variant.product.name,
@@ -180,33 +208,36 @@ adminReportsRouter.get('/dashboard/summary', async (_req, res) => {
 
 // ---------------- Order detail ----------------
 
-adminReportsRouter.get('/orders/:orderNumber', async (req, res) => {
+adminReportsRouter.get("/orders/:orderNumber", async (req, res) => {
   const order = await prisma.order.findUnique({
     where: { orderNumber: String(req.params.orderNumber) },
     include: {
       items: true,
       payments: true,
       shipments: true,
-      statusEvents: { orderBy: { createdAt: 'desc' } },
+      statusEvents: { orderBy: { createdAt: "desc" } },
       returnRequests: { include: { refunds: true } },
-      user: { select: { id: true, email: true, firstName: true, lastName: true } },
+      user: {
+        select: { id: true, email: true, firstName: true, lastName: true },
+      },
     },
   });
-  if (!order) throw notFound('Order not found');
+  if (!order) throw notFound("Order not found");
   res.json({ data: order });
 });
 
 // ---------------- Customers ----------------
 
-adminReportsRouter.get('/customers', async (req, res) => {
+adminReportsRouter.get("/customers", async (req, res) => {
   const { page, limit, skip } = pageParams(req as never);
-  const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
+  const search =
+    typeof req.query.search === "string" ? req.query.search.trim() : undefined;
   const where: Prisma.UserWhereInput = search
     ? {
         OR: [
-          { email: { contains: search, mode: 'insensitive' } },
-          { firstName: { contains: search, mode: 'insensitive' } },
-          { lastName: { contains: search, mode: 'insensitive' } },
+          { email: { contains: search, mode: "insensitive" } },
+          { firstName: { contains: search, mode: "insensitive" } },
+          { lastName: { contains: search, mode: "insensitive" } },
         ],
       }
     : {};
@@ -216,12 +247,18 @@ adminReportsRouter.get('/customers', async (req, res) => {
       where,
       // Explicitly excludes passwordHash and all credential material.
       select: {
-        id: true, email: true, firstName: true, lastName: true, phone: true,
-        emailVerifiedAt: true, isActive: true, createdAt: true,
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        phone: true,
+        emailVerifiedAt: true,
+        isActive: true,
+        createdAt: true,
         roles: { include: { role: { select: { name: true } } } },
         _count: { select: { orders: true } },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
       skip,
       take: limit,
     }),
@@ -231,11 +268,11 @@ adminReportsRouter.get('/customers', async (req, res) => {
   // Purchase totals from PAID, non-cancelled orders only, for this page.
   const ids = users.map((u) => u.id);
   const orderAgg = await prisma.order.groupBy({
-    by: ['userId'],
+    by: ["userId"],
     where: {
       userId: { in: ids },
-      paymentStatus: 'PAID',
-      status: { not: 'CANCELLED' },
+      paymentStatus: "PAID",
+      status: { not: "CANCELLED" },
     },
     _sum: { totalPaise: true },
     _count: { _all: true },
@@ -266,25 +303,34 @@ adminReportsRouter.get('/customers', async (req, res) => {
   });
 });
 
-adminReportsRouter.get('/customers/:id', async (req, res) => {
+adminReportsRouter.get("/customers/:id", async (req, res) => {
   const user = await prisma.user.findUnique({
     where: { id: String(req.params.id) },
     select: {
-      id: true, email: true, firstName: true, lastName: true, phone: true,
-      emailVerifiedAt: true, isActive: true, createdAt: true,
+      id: true,
+      email: true,
+      firstName: true,
+      lastName: true,
+      phone: true,
+      emailVerifiedAt: true,
+      isActive: true,
+      createdAt: true,
       roles: { include: { role: { select: { name: true } } } },
       addresses: true,
       orders: {
-        orderBy: { createdAt: 'desc' },
+        orderBy: { createdAt: "desc" },
         take: 50,
         select: {
-          orderNumber: true, status: true, paymentStatus: true,
-          totalPaise: true, createdAt: true,
+          orderNumber: true,
+          status: true,
+          paymentStatus: true,
+          totalPaise: true,
+          createdAt: true,
         },
       },
     },
   });
-  if (!user) throw notFound('Customer not found');
+  if (!user) throw notFound("Customer not found");
   res.json({
     data: {
       ...user,
@@ -303,15 +349,20 @@ adminReportsRouter.get('/customers/:id', async (req, res) => {
 
 // ---------------- Payments ----------------
 
-adminReportsRouter.get('/payments', async (req, res) => {
+adminReportsRouter.get("/payments", async (req, res) => {
   const { page, limit, skip } = pageParams(req);
-  const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+  const status =
+    typeof req.query.status === "string" ? req.query.status : undefined;
   const where: Prisma.PaymentWhereInput = status ? { status } : {};
   const [items, total] = await Promise.all([
     prisma.payment.findMany({
       where,
-      include: { order: { select: { orderNumber: true, email: true, paymentStatus: true } } },
-      orderBy: { createdAt: 'desc' },
+      include: {
+        order: {
+          select: { orderNumber: true, email: true, paymentStatus: true },
+        },
+      },
+      orderBy: { createdAt: "desc" },
       skip,
       take: limit,
     }),
@@ -342,15 +393,18 @@ adminReportsRouter.get('/payments', async (req, res) => {
 
 // ---------------- Shipments ----------------
 
-adminReportsRouter.get('/shipments', async (req, res) => {
+adminReportsRouter.get("/shipments", async (req, res) => {
   const { page, limit, skip } = pageParams(req);
-  const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+  const status =
+    typeof req.query.status === "string" ? req.query.status : undefined;
   const where = status ? { status } : {};
   const [items, total] = await Promise.all([
     prisma.shipment.findMany({
       where,
-      include: { order: { select: { orderNumber: true, email: true, status: true } } },
-      orderBy: { createdAt: 'desc' },
+      include: {
+        order: { select: { orderNumber: true, email: true, status: true } },
+      },
+      orderBy: { createdAt: "desc" },
       skip,
       take: limit,
     }),
@@ -365,14 +419,21 @@ adminReportsRouter.get('/shipments', async (req, res) => {
 // intentionally not reported: the data model has no cost-price field, and
 // valuing stock at retail prices would be misleading. Cost tracking must be
 // added to the schema before valuation can be reported honestly.
-adminReportsRouter.get('/inventory/summary', async (_req, res) => {
+adminReportsRouter.get("/inventory/summary", async (_req, res) => {
   const rows = await prisma.inventory.findMany({
-    select: { availableQty: true, reservedQty: true, soldQty: true, lowStockThreshold: true },
+    select: {
+      availableQty: true,
+      reservedQty: true,
+      soldQty: true,
+      lowStockThreshold: true,
+    },
   });
   const totalItems = rows.length;
   const unitsInStock = rows.reduce((a, r) => a + r.availableQty, 0);
   const unitsReserved = rows.reduce((a, r) => a + r.reservedQty, 0);
-  const lowStockItems = rows.filter((r) => r.availableQty > 0 && r.availableQty <= r.lowStockThreshold).length;
+  const lowStockItems = rows.filter(
+    (r) => r.availableQty > 0 && r.availableQty <= r.lowStockThreshold,
+  ).length;
   const outOfStockItems = rows.filter((r) => r.availableQty === 0).length;
   res.json({
     data: {
@@ -385,23 +446,42 @@ adminReportsRouter.get('/inventory/summary', async (_req, res) => {
   });
 });
 
-adminReportsRouter.get('/inventory', async (req, res) => {
+adminReportsRouter.get("/inventory", async (req, res) => {
   const { page, limit, skip } = pageParams(req);
-  const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
-  const filter = typeof req.query.filter === 'string' ? req.query.filter : undefined;
+  const search =
+    typeof req.query.search === "string" ? req.query.search.trim() : undefined;
+  const filter =
+    typeof req.query.filter === "string" ? req.query.filter : undefined;
   // Stock-state filter resolved after the query (low/out-of-stock are
   // relative to each row's own threshold).
   const where: Prisma.ProductVariantWhereInput = search
-    ? { OR: [{ sku: { contains: search, mode: 'insensitive' } }, { product: { name: { contains: search, mode: 'insensitive' } } }] }
+    ? {
+        OR: [
+          { sku: { contains: search, mode: "insensitive" } },
+          { product: { name: { contains: search, mode: "insensitive" } } },
+        ],
+      }
     : {};
   const [items, total] = await Promise.all([
     prisma.productVariant.findMany({
       where,
       include: {
-        product: { select: { id: true, name: true, slug: true, status: true, images: { orderBy: { sortOrder: 'asc' }, take: 1, where: { mediaType: 'IMAGE' } } } },
+        product: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            status: true,
+            images: {
+              orderBy: { sortOrder: "asc" },
+              take: 1,
+              where: { mediaType: "IMAGE" },
+            },
+          },
+        },
         inventory: true,
       },
-      orderBy: { sku: 'asc' },
+      orderBy: { sku: "asc" },
       skip,
       take: limit,
     }),
@@ -435,25 +515,41 @@ adminReportsRouter.get('/inventory', async (req, res) => {
       : null,
   }));
   const filtered =
-    filter === 'low'
-      ? mapped.filter((v) => (v.inventory?.availableQty ?? 0) > 0 && (v.inventory?.availableQty ?? 0) <= (v.inventory?.lowStockThreshold ?? 0))
-      : filter === 'out'
+    filter === "low"
+      ? mapped.filter(
+          (v) =>
+            (v.inventory?.availableQty ?? 0) > 0 &&
+            (v.inventory?.availableQty ?? 0) <=
+              (v.inventory?.lowStockThreshold ?? 0),
+        )
+      : filter === "out"
         ? mapped.filter((v) => (v.inventory?.availableQty ?? 0) === 0)
         : mapped;
   res.json({ data: filtered, page, limit, total });
 });
 
-adminReportsRouter.get('/inventory/movements', async (req, res) => {
+adminReportsRouter.get("/inventory/movements", async (req, res) => {
   const { page, limit, skip } = pageParams(req, 60, 50);
-  const sku = typeof req.query.sku === 'string' ? req.query.sku.trim() : undefined;
+  const sku =
+    typeof req.query.sku === "string" ? req.query.sku.trim() : undefined;
   // InventoryMovement relates to Inventory (by variantId), not directly to
   // ProductVariant: traverse inventory -> variant.
-  const where: Prisma.InventoryMovementWhereInput = sku ? { inventory: { variant: { sku } } } : {};
+  const where: Prisma.InventoryMovementWhereInput = sku
+    ? { inventory: { variant: { sku } } }
+    : {};
   const [items, total] = await Promise.all([
     prisma.inventoryMovement.findMany({
       where,
-      include: { inventory: { select: { variant: { select: { sku: true, product: { select: { name: true } } } } } } },
-      orderBy: { createdAt: 'desc' },
+      include: {
+        inventory: {
+          select: {
+            variant: {
+              select: { sku: true, product: { select: { name: true } } },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
       skip,
       take: limit,
     }),
@@ -461,9 +557,14 @@ adminReportsRouter.get('/inventory/movements', async (req, res) => {
   ]);
   // Resolve the admin responsible for each adjustment to an email so the UI
   // can show who did it (actor ids are opaque on their own).
-  const actorIds = [...new Set(items.map((m) => m.actorId).filter((a): a is string => !!a))];
+  const actorIds = [
+    ...new Set(items.map((m) => m.actorId).filter((a): a is string => !!a)),
+  ];
   const actors = actorIds.length
-    ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, email: true } })
+    ? await prisma.user.findMany({
+        where: { id: { in: actorIds } },
+        select: { id: true, email: true },
+      })
     : [];
   const emailByActor = new Map(actors.map((a) => [a.id, a.email]));
   // Response shape: the frontend renders `variant: { sku, product: { name } }`
@@ -487,8 +588,8 @@ adminReportsRouter.get('/inventory/movements', async (req, res) => {
         actorEmail: m.actorId ? (emailByActor.get(m.actorId) ?? null) : null,
         createdAt: m.createdAt,
         variant: {
-          sku: variant?.sku ?? 'unknown',
-          product: { name: variant?.product.name ?? 'Unknown product' },
+          sku: variant?.sku ?? "unknown",
+          product: { name: variant?.product.name ?? "Unknown product" },
         },
       };
     }),

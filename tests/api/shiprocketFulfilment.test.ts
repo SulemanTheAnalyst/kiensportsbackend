@@ -808,6 +808,181 @@ describe("Shiprocket fulfilment preparation", () => {
     expect(updatedShipment.status).toBe("EXCEPTION");
   });
 
+    it("transitions an order from PROCESSING to SHIPPED and then DELIVERED", async () => {
+      const { order } = await placeOrder("COD");
+
+      await prisma.order.update({
+        where: { id: order.id },
+        data: { status: "PROCESSING" },
+      });
+
+      const shipment = await getShipment(order.id);
+
+      const shippedResponse = await request(app)
+        .patch(`/api/v1/admin/shipments/${shipment.id}`)
+        .set("Authorization", `Bearer ${adminTokenValue}`)
+        .send({ status: "IN_TRANSIT" });
+
+      expect(shippedResponse.status).toBe(200);
+
+      let updatedOrder = await prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+      });
+
+      expect(updatedOrder.status).toBe("SHIPPED");
+
+      const deliveredResponse = await request(app)
+        .patch(`/api/v1/admin/shipments/${shipment.id}`)
+        .set("Authorization", `Bearer ${adminTokenValue}`)
+        .send({ status: "DELIVERED" });
+
+      expect(deliveredResponse.status).toBe(200);
+
+      updatedOrder = await prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+      });
+
+      expect(updatedOrder.status).toBe("DELIVERED");
+
+      const events = await prisma.orderStatusEvent.findMany({
+        where: {
+          orderId: order.id,
+          toStatus: {
+            in: ["SHIPPED", "DELIVERED"],
+          },
+        },
+        orderBy: { createdAt: "asc" },
+      });
+
+      expect(
+        events.map((event: any) => event.toStatus),
+      ).toEqual(["SHIPPED", "DELIVERED"]);
+    });
+
+    it("rejects direct delivery when the order has not reached SHIPPED", async () => {
+      const { order } = await placeOrder("COD");
+
+      await prisma.order.update({
+        where: { id: order.id },
+        data: { status: "PROCESSING" },
+      });
+
+      const shipment = await getShipment(order.id);
+
+      const response = await request(app)
+        .patch(`/api/v1/admin/shipments/${shipment.id}`)
+        .set("Authorization", `Bearer ${adminTokenValue}`)
+        .send({ status: "DELIVERED" });
+
+      expect(response.status).toBe(409);
+
+      const updatedOrder = await prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+      });
+
+      const updatedShipment = await prisma.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+
+      expect(updatedOrder.status).toBe("PROCESSING");
+      expect(updatedShipment.status).toBe("PENDING");
+
+      const events = await prisma.orderStatusEvent.findMany({
+        where: {
+          orderId: order.id,
+          toStatus: {
+            in: ["SHIPPED", "DELIVERED"],
+          },
+        },
+      });
+
+        expect(events).toHaveLength(0);
+      });
+
+    it("does not create duplicate order events for repeated shipment updates", async () => {
+      const { order } = await placeOrder("COD");
+
+      await prisma.order.update({
+        where: { id: order.id },
+        data: { status: "PROCESSING" },
+      });
+
+      const shipment = await getShipment(order.id);
+
+      for (const status of ["IN_TRANSIT", "OUT_FOR_DELIVERY"]) {
+        const response = await request(app)
+          .patch(`/api/v1/admin/shipments/${shipment.id}`)
+          .set("Authorization", `Bearer ${adminTokenValue}`)
+          .send({ status });
+
+        expect(response.status).toBe(200);
+      }
+
+      const events = await prisma.orderStatusEvent.findMany({
+        where: {
+          orderId: order.id,
+          toStatus: "SHIPPED",
+        },
+      });
+
+      expect(events).toHaveLength(1);
+
+      const delivered = await request(app)
+        .patch(`/api/v1/admin/shipments/${shipment.id}`)
+        .set("Authorization", `Bearer ${adminTokenValue}`)
+        .send({ status: "DELIVERED" });
+
+      expect(delivered.status).toBe(200);
+
+      const repeatedDelivery = await request(app)
+        .patch(`/api/v1/admin/shipments/${shipment.id}`)
+        .set("Authorization", `Bearer ${adminTokenValue}`)
+        .send({ status: "DELIVERED" });
+
+      expect(repeatedDelivery.status).toBe(200);
+
+      const allEvents = await prisma.orderStatusEvent.findMany({
+        where: { orderId: order.id },
+      });
+
+      expect(
+        allEvents.filter((event: any) => event.toStatus === "SHIPPED"),
+      ).toHaveLength(1);
+
+      expect(
+        allEvents.filter((event: any) => event.toStatus === "DELIVERED"),
+      ).toHaveLength(1);
+    });
+
+    it("does not allow a cancelled order to become SHIPPED", async () => {
+      const { order } = await placeOrder("COD");
+
+      await prisma.order.update({
+        where: { id: order.id },
+        data: { status: "CANCELLED" },
+      });
+
+      const shipment = await getShipment(order.id);
+
+      const response = await request(app)
+        .patch(`/api/v1/admin/shipments/${shipment.id}`)
+        .set("Authorization", `Bearer ${adminTokenValue}`)
+        .send({ status: "IN_TRANSIT" });
+
+      expect(response.status).toBe(409);
+
+      const updatedOrder = await prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+      });
+
+      const updatedShipment = await prisma.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+
+      expect(updatedOrder.status).toBe("CANCELLED");
+      expect(updatedShipment.status).toBe("PENDING");
+    });
+
   it("requires admin authentication for manual shipment updates", async () => {
     const { order } = await placeOrder("COD");
 

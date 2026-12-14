@@ -1,30 +1,30 @@
-import { Router } from 'express';
-import { z } from 'zod';
-import { prisma } from '../../lib/prisma';
-import { badRequest, notFound } from '../../lib/errors';
-import { validate } from '../../middleware/validate';
-import { requireAuth, requireRole } from '../../middleware/auth';
-import { notifyRefundCompleted } from '../email/order.emails';
+import { Router } from "express";
+import { z } from "zod";
+import { prisma } from "../../lib/prisma";
+import { badRequest, notFound } from "../../lib/errors";
+import { validate } from "../../middleware/validate";
+import { requireAuth, requireRole } from "../../middleware/auth";
+import { notifyRefundCompleted } from "../email/order.emails";
 import {
   calculateReturnRefundPaise,
   getReservedReturnQuantity,
-} from './returns.calculations';
+} from "./returns.calculations";
 import {
   attachProviderRefundIdForReconciliation,
   confirmManualReturnRefund,
   prepareReturnRefund,
   processReturnGatewayRefund,
   reconcileReturnGatewayRefund,
-} from './returns.refund.service';
+} from "./returns.refund.service";
 
 const returnStatuses = [
-  'REQUESTED',
-  'APPROVED',
-  'RECEIVED',
-  'INSPECTED',
-  'REFUND_PENDING',
-  'REJECTED',
-  'COMPLETED',
+  "REQUESTED",
+  "APPROVED",
+  "RECEIVED",
+  "INSPECTED",
+  "REFUND_PENDING",
+  "REJECTED",
+  "COMPLETED",
 ] as const;
 
 const returnStatusSchema = z.enum(returnStatuses);
@@ -37,7 +37,7 @@ const notifyCustomerIfRefundCompleted = async (returnRequestId: string) => {
   });
 
   // The email helper is idempotent. Never notify before all refund legs settle.
-  if (request?.status === 'COMPLETED') {
+  if (request?.status === "COMPLETED") {
     notifyRefundCompleted(returnRequestId);
   }
 };
@@ -46,7 +46,7 @@ const notifyCustomerIfRefundCompleted = async (returnRequestId: string) => {
 export const returnsRouter = Router();
 
 returnsRouter.post(
-  '/',
+  "/",
   requireAuth,
   validate({
     body: z.object({
@@ -66,7 +66,7 @@ returnsRouter.post(
         WHERE "orderNumber" = ${orderNumber}
         FOR UPDATE
       `;
-      if (orderRows.length === 0) throw notFound('Order not found');
+      if (orderRows.length === 0) throw notFound("Order not found");
 
       const order = await tx.order.findUnique({
         where: { id: orderRows[0].id },
@@ -78,13 +78,15 @@ returnsRouter.post(
         },
       });
 
-      if (!order || order.userId !== userId) throw notFound('Order not found');
-      if (order.status !== 'DELIVERED') {
-        throw badRequest('Returns can only be requested after delivery');
+      if (!order || order.userId !== userId) throw notFound("Order not found");
+      if (order.status !== "DELIVERED") {
+        throw badRequest("Returns can only be requested after delivery");
       }
 
-      const item = order.items.find((candidate) => candidate.id === orderItemId);
-      if (!item) throw notFound('Order item not found');
+      const item = order.items.find(
+        (candidate) => candidate.id === orderItemId,
+      );
+      if (!item) throw notFound("Order item not found");
 
       const itemRequests = order.returnRequests.filter(
         (request) => request.orderItemId === item.id,
@@ -132,7 +134,7 @@ returnsRouter.post(
   },
 );
 
-returnsRouter.get('/', requireAuth, async (req, res) => {
+returnsRouter.get("/", requireAuth, async (req, res) => {
   const requests = await prisma.returnRequest.findMany({
     where: { userId: req.user!.sub },
     include: {
@@ -141,7 +143,7 @@ returnsRouter.get('/', requireAuth, async (req, res) => {
       paymentRefund: true,
       manualRefund: true,
     },
-    orderBy: { createdAt: 'desc' },
+    orderBy: { createdAt: "desc" },
   });
 
   res.json({
@@ -174,23 +176,26 @@ returnsRouter.get('/', requireAuth, async (req, res) => {
 
 // Admin-only return operations.
 export const adminReturnsRouter = Router();
-adminReturnsRouter.use(requireAuth, requireRole('ADMIN'));
+adminReturnsRouter.use(requireAuth, requireRole("ADMIN"));
 
 adminReturnsRouter.get(
-  '/returns',
+  "/returns",
   validate({ query: z.object({ status: returnStatusSchema.optional() }) }),
   async (req, res) => {
-    const status = req.query.status as (typeof returnStatuses)[number] | undefined;
+    const status = req.query.status as
+      (typeof returnStatuses)[number] | undefined;
     const requests = await prisma.returnRequest.findMany({
       where: status ? { status } : {},
       include: {
-        order: { include: { items: true, payments: true, codCollection: true } },
+        order: {
+          include: { items: true, payments: true, codCollection: true },
+        },
         orderItem: true,
         refunds: true,
         paymentRefund: true,
         manualRefund: true,
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
     });
     res.json({ data: requests });
   },
@@ -199,33 +204,36 @@ adminReturnsRouter.get(
 // Only physical/inspection workflow transitions are accepted here.
 // REFUND_PENDING and COMPLETED can only be reached by the refund service.
 adminReturnsRouter.patch(
-  '/returns/:id',
+  "/returns/:id",
   validate({
     params: returnIdParams,
     body: z.object({
-      status: z.enum(['APPROVED', 'RECEIVED', 'INSPECTED', 'REJECTED']),
+      status: z.enum(["APPROVED", "RECEIVED", "INSPECTED", "REJECTED"]),
     }),
   }),
   async (req, res) => {
     const id = String(req.params.id);
-    const target = req.body.status as 'APPROVED' | 'RECEIVED' | 'INSPECTED' | 'REJECTED';
+    const target = req.body.status as
+      "APPROVED" | "RECEIVED" | "INSPECTED" | "REJECTED";
     const current = await prisma.returnRequest.findUnique({
       where: { id },
       select: { id: true, status: true },
     });
-    if (!current) throw notFound('Return request not found');
+    if (!current) throw notFound("Return request not found");
 
     const allowed: Record<string, string[]> = {
-      REQUESTED: ['APPROVED', 'REJECTED'],
-      APPROVED: ['RECEIVED'],
-      RECEIVED: ['INSPECTED'],
+      REQUESTED: ["APPROVED", "REJECTED"],
+      APPROVED: ["RECEIVED"],
+      RECEIVED: ["INSPECTED"],
     };
 
     if (current.status === target) {
       return res.json({ data: current });
     }
     if (!allowed[current.status]?.includes(target)) {
-      throw badRequest(`Invalid return transition: ${current.status} -> ${target}`);
+      throw badRequest(
+        `Invalid return transition: ${current.status} -> ${target}`,
+      );
     }
 
     const changed = await prisma.returnRequest.updateMany({
@@ -239,16 +247,20 @@ adminReturnsRouter.patch(
         select: { id: true, status: true },
       });
       if (latest?.status === target) return res.json({ data: latest });
-      throw badRequest('Return was updated by another admin. Refresh and try again.');
+      throw badRequest(
+        "Return was updated by another admin. Refresh and try again.",
+      );
     }
 
-    const updated = await prisma.returnRequest.findUniqueOrThrow({ where: { id } });
+    const updated = await prisma.returnRequest.findUniqueOrThrow({
+      where: { id },
+    });
     res.json({ data: updated });
   },
 );
 
 adminReturnsRouter.post(
-  '/returns/:id/refund/prepare',
+  "/returns/:id/refund/prepare",
   validate({ params: returnIdParams }),
   async (req, res) => {
     const result = await prepareReturnRefund(String(req.params.id));
@@ -257,7 +269,7 @@ adminReturnsRouter.post(
 );
 
 adminReturnsRouter.post(
-  '/returns/:id/refund/gateway/process',
+  "/returns/:id/refund/gateway/process",
   validate({ params: returnIdParams }),
   async (req, res) => {
     const id = String(req.params.id);
@@ -268,7 +280,7 @@ adminReturnsRouter.post(
 );
 
 adminReturnsRouter.post(
-  '/returns/:id/refund/gateway/reconcile',
+  "/returns/:id/refund/gateway/reconcile",
   validate({ params: returnIdParams }),
   async (req, res) => {
     const id = String(req.params.id);
@@ -279,7 +291,7 @@ adminReturnsRouter.post(
 );
 
 adminReturnsRouter.post(
-  '/returns/:id/refund/gateway/attach-provider-id',
+  "/returns/:id/refund/gateway/attach-provider-id",
   validate({
     params: returnIdParams,
     body: z.object({ providerRefundId: z.string().trim().min(6).max(128) }),
@@ -296,11 +308,11 @@ adminReturnsRouter.post(
 );
 
 adminReturnsRouter.post(
-  '/returns/:id/refund/manual/confirm',
+  "/returns/:id/refund/manual/confirm",
   validate({
     params: returnIdParams,
     body: z.object({
-      method: z.enum(['UPI', 'BANK_TRANSFER']),
+      method: z.enum(["UPI", "BANK_TRANSFER"]),
       transactionReference: z.string().trim().min(3).max(128),
     }),
   }),

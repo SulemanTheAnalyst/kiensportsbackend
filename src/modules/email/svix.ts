@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'crypto';
+import { createHmac, timingSafeEqual } from "crypto";
 
 // Svix webhook signature verification (Resend signs all webhook deliveries,
 // including inbound email.received, with the Svix scheme).
@@ -32,21 +32,25 @@ export const verifySvixSignature = (args: {
   const now = Math.floor(Date.now() / 1000);
   if (Math.abs(now - ts) > TOLERANCE_SECONDS) return false;
 
-  const secretBase64 = secret.startsWith('whsec_') ? secret.slice('whsec_'.length) : secret;
+  const secretBase64 = secret.startsWith("whsec_")
+    ? secret.slice("whsec_".length)
+    : secret;
   let key: Buffer;
   try {
-    key = Buffer.from(secretBase64, 'base64');
+    key = Buffer.from(secretBase64, "base64");
   } catch {
     return false;
   }
   if (key.length === 0) return false;
 
-  const signedContent = headers.id + '.' + headers.timestamp + '.' + payload;
-  const expected = createHmac('sha256', key).update(signedContent).digest('base64');
+  const signedContent = headers.id + "." + headers.timestamp + "." + payload;
+  const expected = createHmac("sha256", key)
+    .update(signedContent)
+    .digest("base64");
 
-  for (const part of headers.signature.split(' ')) {
-    const [version, value] = part.split(',');
-    if (version !== 'v1' || !value) continue;
+  for (const part of headers.signature.split(" ")) {
+    const [version, value] = part.split(",");
+    if (version !== "v1" || !value) continue;
     const a = Buffer.from(value);
     const b = Buffer.from(expected);
     if (a.length === b.length && timingSafeEqual(a, b)) return true;
@@ -55,9 +59,18 @@ export const verifySvixSignature = (args: {
 };
 
 // Helper to compute a valid signature (used by tests and local tooling).
-export const signSvixPayload = (secret: string, id: string, timestamp: number, payload: string): string => {
-  const secretBase64 = secret.startsWith('whsec_') ? secret.slice('whsec_'.length) : secret;
-  const key = Buffer.from(secretBase64, 'base64');
-  const sig = createHmac('sha256', key).update(id + '.' + timestamp + '.' + payload).digest('base64');
-  return 'v1,' + sig;
+export const signSvixPayload = (
+  secret: string,
+  id: string,
+  timestamp: number,
+  payload: string,
+): string => {
+  const secretBase64 = secret.startsWith("whsec_")
+    ? secret.slice("whsec_".length)
+    : secret;
+  const key = Buffer.from(secretBase64, "base64");
+  const sig = createHmac("sha256", key)
+    .update(id + "." + timestamp + "." + payload)
+    .digest("base64");
+  return "v1," + sig;
 };

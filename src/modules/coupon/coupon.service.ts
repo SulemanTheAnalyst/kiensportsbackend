@@ -1,7 +1,7 @@
-import { DiscountType, Prisma } from '@prisma/client';
-import { prisma } from '../../lib/prisma';
-import { ApiError } from '../../lib/errors';
-import { applyDiscountToTotals, type ShippingRule } from '../../lib/money';
+import { DiscountType, Prisma } from "@prisma/client";
+import { prisma } from "../../lib/prisma";
+import { ApiError } from "../../lib/errors";
+import { applyDiscountToTotals, type ShippingRule } from "../../lib/money";
 
 // Coupon validation + calculation. The backend is the ONLY authority:
 // the frontend never supplies a discount amount, only a code. All money is
@@ -51,41 +51,56 @@ export type CouponEvaluation =
     }
   | { ok: false; code: string; message: string };
 
-export const couponError = (code: string, message: string): CouponEvaluation => ({ ok: false, code, message });
+export const couponError = (
+  code: string,
+  message: string,
+): CouponEvaluation => ({ ok: false, code, message });
 
 const COUPON_ERRORS = {
-  INVALID: 'That coupon code is not valid.',
-  NOT_FOUND: 'That coupon code does not exist.',
-  INACTIVE: 'This coupon is currently disabled.',
-  NOT_STARTED: 'This coupon is not active yet.',
-  EXPIRED: 'This coupon has expired.',
-  EXHAUSTED: 'This coupon has reached its usage limit.',
-  CUSTOMER_LIMIT: 'You have already used this coupon the maximum number of times.',
-  FIRST_ORDER: 'This coupon is only valid on your first order.',
-  MIN_ORDER: (amount: number) => 'Add items worth ₹' + amount + ' to use this coupon.',
-  NOT_APPLICABLE: 'This coupon is not applicable to the items in your bag.',
+  INVALID: "That coupon code is not valid.",
+  NOT_FOUND: "That coupon code does not exist.",
+  INACTIVE: "This coupon is currently disabled.",
+  NOT_STARTED: "This coupon is not active yet.",
+  EXPIRED: "This coupon has expired.",
+  EXHAUSTED: "This coupon has reached its usage limit.",
+  CUSTOMER_LIMIT:
+    "You have already used this coupon the maximum number of times.",
+  FIRST_ORDER: "This coupon is only valid on your first order.",
+  MIN_ORDER: (amount: number) =>
+    "Add items worth ₹" + amount + " to use this coupon.",
+  NOT_APPLICABLE: "This coupon is not applicable to the items in your bag.",
 } as const;
 
 export const findCouponByCode = async (code: string) => {
   const normalized = normalizeCode(code);
   if (!normalized) return null;
-  return prisma.coupon.findUnique({ where: { code: normalized }, include: { products: true } });
+  return prisma.coupon.findUnique({
+    where: { code: normalized },
+    include: { products: true },
+  });
 };
 
-export const normalizeCode = (code: string) => code.trim().toUpperCase().slice(0, 40);
+export const normalizeCode = (code: string) =>
+  code.trim().toUpperCase().slice(0, 40);
 
 // Pure calculation: discount in paise for a given eligible subtotal.
 // Assumes the coupon is otherwise valid; clamps to [0, eligibleSubtotal].
 export const computeDiscountPaise = (
-  coupon: Pick<CouponLike, 'discountType' | 'discountValue' | 'maximumDiscountPaise'>,
+  coupon: Pick<
+    CouponLike,
+    "discountType" | "discountValue" | "maximumDiscountPaise"
+  >,
   eligibleSubtotalPaise: number,
 ): number => {
-  if (!Number.isSafeInteger(eligibleSubtotalPaise) || eligibleSubtotalPaise < 0) {
-    throw new Error('Invalid eligible coupon subtotal');
+  if (
+    !Number.isSafeInteger(eligibleSubtotalPaise) ||
+    eligibleSubtotalPaise < 0
+  ) {
+    throw new Error("Invalid eligible coupon subtotal");
   }
 
   if (!Number.isSafeInteger(coupon.discountValue) || coupon.discountValue < 0) {
-    throw new Error('Invalid coupon discount value');
+    throw new Error("Invalid coupon discount value");
   }
 
   let discount = 0;
@@ -96,9 +111,15 @@ export const computeDiscountPaise = (
       (BigInt(eligibleSubtotalPaise) * BigInt(coupon.discountValue)) / 100n,
     );
 
-    if (coupon.maximumDiscountPaise !== null && coupon.maximumDiscountPaise !== undefined) {
-      if (!Number.isSafeInteger(coupon.maximumDiscountPaise) || coupon.maximumDiscountPaise < 0) {
-        throw new Error('Invalid maximum coupon discount');
+    if (
+      coupon.maximumDiscountPaise !== null &&
+      coupon.maximumDiscountPaise !== undefined
+    ) {
+      if (
+        !Number.isSafeInteger(coupon.maximumDiscountPaise) ||
+        coupon.maximumDiscountPaise < 0
+      ) {
+        throw new Error("Invalid maximum coupon discount");
       }
       discount = Math.min(discount, coupon.maximumDiscountPaise);
     }
@@ -117,18 +138,22 @@ export const allocateCouponDiscount = (
   const allocations = lines.map(() => 0);
 
   if (!Number.isSafeInteger(discountPaise) || discountPaise < 0) {
-    throw new Error('Invalid coupon discount amount');
+    throw new Error("Invalid coupon discount amount");
   }
 
-  const eligibleSet = eligibleProductIds === null ? null : new Set(eligibleProductIds);
+  const eligibleSet =
+    eligibleProductIds === null ? null : new Set(eligibleProductIds);
 
   const eligible = lines
     .map((line, index) => {
-      if (!line.productId || typeof line.productId !== 'string') {
-        throw new Error('Invalid order item product ID');
+      if (!line.productId || typeof line.productId !== "string") {
+        throw new Error("Invalid order item product ID");
       }
-      if (!Number.isSafeInteger(line.lineTotalPaise) || line.lineTotalPaise < 0) {
-        throw new Error('Invalid order item line total');
+      if (
+        !Number.isSafeInteger(line.lineTotalPaise) ||
+        line.lineTotalPaise < 0
+      ) {
+        throw new Error("Invalid order item line total");
       }
 
       return { index, productId: line.productId, amount: line.lineTotalPaise };
@@ -138,10 +163,10 @@ export const allocateCouponDiscount = (
   const subtotal = eligible.reduce((sum, line) => sum + line.amount, 0);
 
   if (!Number.isSafeInteger(subtotal)) {
-    throw new Error('Eligible item subtotal exceeds the safe integer range');
+    throw new Error("Eligible item subtotal exceeds the safe integer range");
   }
   if (discountPaise > subtotal) {
-    throw new Error('Coupon discount exceeds eligible item subtotal');
+    throw new Error("Coupon discount exceeds eligible item subtotal");
   }
 
   if (discountPaise === 0 || subtotal === 0) {
@@ -181,7 +206,12 @@ export const allocateCouponDiscount = (
 };
 
 export interface CartLines {
-  items: { variantId: string; productId: string; quantity: number; unitPricePaise: number }[];
+  items: {
+    variantId: string;
+    productId: string;
+    quantity: number;
+    unitPricePaise: number;
+  }[];
 }
 
 // Full read-only evaluation (used by the public validate endpoint and,
@@ -196,30 +226,36 @@ export const evaluateCoupon = async (
     where: { id: couponId },
     include: { products: { select: { productId: true } } },
   });
-  if (!coupon) return couponError('COUPON_NOT_FOUND', COUPON_ERRORS.NOT_FOUND);
+  if (!coupon) return couponError("COUPON_NOT_FOUND", COUPON_ERRORS.NOT_FOUND);
   return evaluateLoadedCoupon(coupon, cart, customer, shippingRule);
 };
 
 export const evaluateLoadedCoupon = (
-  coupon: Prisma.CouponGetPayload<{ include: { products: { select: { productId: true } } } }>,
+  coupon: Prisma.CouponGetPayload<{
+    include: { products: { select: { productId: true } } };
+  }>,
   cart: CartLines,
   customer: { userId: string | null; email: string },
   _shippingRule: ShippingRule,
 ): CouponEvaluation => {
-  if (!coupon.isActive) return couponError('COUPON_INACTIVE', COUPON_ERRORS.INACTIVE);
+  if (!coupon.isActive)
+    return couponError("COUPON_INACTIVE", COUPON_ERRORS.INACTIVE);
 
   const now = new Date();
 
   if (coupon.startsAt > now) {
-    return couponError('COUPON_NOT_STARTED', COUPON_ERRORS.NOT_STARTED);
+    return couponError("COUPON_NOT_STARTED", COUPON_ERRORS.NOT_STARTED);
   }
 
   if (coupon.expiresAt && coupon.expiresAt <= now) {
-    return couponError('COUPON_EXPIRED', COUPON_ERRORS.EXPIRED);
+    return couponError("COUPON_EXPIRED", COUPON_ERRORS.EXPIRED);
   }
 
-  if (coupon.totalUsageLimit !== null && coupon.timesUsed >= coupon.totalUsageLimit) {
-    return couponError('COUPON_EXHAUSTED', COUPON_ERRORS.EXHAUSTED);
+  if (
+    coupon.totalUsageLimit !== null &&
+    coupon.timesUsed >= coupon.totalUsageLimit
+  ) {
+    return couponError("COUPON_EXHAUSTED", COUPON_ERRORS.EXHAUSTED);
   }
 
   // An empty products relation means the coupon applies to every product.
@@ -234,7 +270,7 @@ export const evaluateLoadedCoupon = (
       : cart.items.filter((item) => restrictedIds.has(item.productId));
 
   if (eligibleItems.length === 0) {
-    return couponError('COUPON_NOT_APPLICABLE', COUPON_ERRORS.NOT_APPLICABLE);
+    return couponError("COUPON_NOT_APPLICABLE", COUPON_ERRORS.NOT_APPLICABLE);
   }
 
   const eligibleSubtotalPaise = eligibleItems.reduce(
@@ -242,14 +278,20 @@ export const evaluateLoadedCoupon = (
     0,
   );
 
-  if (!Number.isSafeInteger(eligibleSubtotalPaise) || eligibleSubtotalPaise < 0) {
-    throw new Error('Invalid eligible coupon subtotal');
+  if (
+    !Number.isSafeInteger(eligibleSubtotalPaise) ||
+    eligibleSubtotalPaise < 0
+  ) {
+    throw new Error("Invalid eligible coupon subtotal");
   }
 
   // Minimum order is evaluated BEFORE the discount, on eligible items only.
-  if (coupon.minimumOrderPaise > 0 && eligibleSubtotalPaise < coupon.minimumOrderPaise) {
+  if (
+    coupon.minimumOrderPaise > 0 &&
+    eligibleSubtotalPaise < coupon.minimumOrderPaise
+  ) {
     return couponError(
-      'MIN_ORDER_NOT_MET',
+      "MIN_ORDER_NOT_MET",
       COUPON_ERRORS.MIN_ORDER(Math.ceil(coupon.minimumOrderPaise / 100)),
     );
   }
@@ -270,44 +312,61 @@ export const evaluateLoadedCoupon = (
 };
 
 export const describeDiscount = (
-  coupon: Pick<CouponLike, 'discountType' | 'discountValue' | 'maximumDiscountPaise'>,
+  coupon: Pick<
+    CouponLike,
+    "discountType" | "discountValue" | "maximumDiscountPaise"
+  >,
 ): string => {
   if (coupon.discountType === DiscountType.PERCENT) {
-    let s = coupon.discountValue + '% off';
-    if (coupon.maximumDiscountPaise) s += ' (up to ₹' + Math.ceil(coupon.maximumDiscountPaise / 100) + ')';
+    let s = coupon.discountValue + "% off";
+    if (coupon.maximumDiscountPaise)
+      s += " (up to ₹" + Math.ceil(coupon.maximumDiscountPaise / 100) + ")";
     return s;
   }
-  if (coupon.discountType === DiscountType.FREE_SHIPPING) return 'Free shipping';
-  return '₹' + Math.ceil(coupon.discountValue / 100) + ' off';
+  if (coupon.discountType === DiscountType.FREE_SHIPPING)
+    return "Free shipping";
+  return "₹" + Math.ceil(coupon.discountValue / 100) + " off";
 };
 
 // Customer-level checks that need database reads (used by validate AND
 // re-checked inside the order transaction under a coupon row lock).
 export const checkCustomerEligibility = async (
-  tx: Pick<Prisma.TransactionClient, 'couponRedemption' | 'order'> | Prisma.TransactionClient,
-  coupon: Pick<CouponLike, 'id' | 'perCustomerUsageLimit' | 'firstOrderOnly'>,
+  tx:
+    | Pick<Prisma.TransactionClient, "couponRedemption" | "order">
+    | Prisma.TransactionClient,
+  coupon: Pick<CouponLike, "id" | "perCustomerUsageLimit" | "firstOrderOnly">,
   customer: { userId: string | null; email: string },
 ): Promise<CouponEvaluation | null> => {
-  if (coupon.perCustomerUsageLimit !== null && coupon.perCustomerUsageLimit > 0) {
+  if (
+    coupon.perCustomerUsageLimit !== null &&
+    coupon.perCustomerUsageLimit > 0
+  ) {
     const used = await tx.couponRedemption.count({
       where: {
         couponId: coupon.id,
         releasedAt: null,
-        OR: [...(customer.userId ? [{ userId: customer.userId }] : []), { email: customer.email }],
+        OR: [
+          ...(customer.userId ? [{ userId: customer.userId }] : []),
+          { email: customer.email },
+        ],
       },
     });
     if (used >= coupon.perCustomerUsageLimit) {
-      return couponError('COUPON_CUSTOMER_LIMIT', COUPON_ERRORS.CUSTOMER_LIMIT);
+      return couponError("COUPON_CUSTOMER_LIMIT", COUPON_ERRORS.CUSTOMER_LIMIT);
     }
   }
   if (coupon.firstOrderOnly) {
     const priorOrders = await tx.order.count({
       where: {
-        paymentStatus: 'PAID',
-        OR: [...(customer.userId ? [{ userId: customer.userId }] : []), { email: customer.email }],
+        paymentStatus: "PAID",
+        OR: [
+          ...(customer.userId ? [{ userId: customer.userId }] : []),
+          { email: customer.email },
+        ],
       },
     });
-    if (priorOrders > 0) return couponError('COUPON_FIRST_ORDER_ONLY', COUPON_ERRORS.FIRST_ORDER);
+    if (priorOrders > 0)
+      return couponError("COUPON_FIRST_ORDER_ONLY", COUPON_ERRORS.FIRST_ORDER);
   }
   return null;
 };
@@ -335,13 +394,22 @@ export const redeemCouponInTx = async (
       discountPaise: input.discountPaise,
     },
   });
-  await tx.coupon.update({ where: { id: input.couponId }, data: { timesUsed: { increment: 1 } } });
+  await tx.coupon.update({
+    where: { id: input.couponId },
+    data: { timesUsed: { increment: 1 } },
+  });
 };
 
 // Release a reservation when the attempt fails/expires or the order is
 // cancelled. Idempotent: releasing twice has no effect.
-export const releaseCouponRedemptionInTx = async (tx: Prisma.TransactionClient, orderId: string, reason: string) => {
-  const redemption = await tx.couponRedemption.findUnique({ where: { orderId } });
+export const releaseCouponRedemptionInTx = async (
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  reason: string,
+) => {
+  const redemption = await tx.couponRedemption.findUnique({
+    where: { orderId },
+  });
   if (!redemption || redemption.releasedAt) return false;
   await tx.couponRedemption.update({
     where: { id: redemption.id },
@@ -359,34 +427,52 @@ export interface CartTotalsInput {
   subtotalPaise: number;
   shippingPaise: number;
   taxPaise: number;
-  coupon?: { code: string; discountPaise: number; freeShipping: boolean } | null;
+  coupon?: {
+    code: string;
+    discountPaise: number;
+    freeShipping: boolean;
+  } | null;
 }
 
 export const totalsWithCoupon = (input: CartTotalsInput) => {
   if (!input.coupon) {
     return applyDiscountToTotals(
-      { subtotalPaise: input.subtotalPaise, shippingPaise: input.shippingPaise, taxPaise: input.taxPaise },
+      {
+        subtotalPaise: input.subtotalPaise,
+        shippingPaise: input.shippingPaise,
+        taxPaise: input.taxPaise,
+      },
       0,
     );
   }
   const shippingPaise = input.coupon.freeShipping ? 0 : input.shippingPaise;
   return applyDiscountToTotals(
-    { subtotalPaise: input.subtotalPaise, shippingPaise, taxPaise: input.taxPaise },
+    {
+      subtotalPaise: input.subtotalPaise,
+      shippingPaise,
+      taxPaise: input.taxPaise,
+    },
     input.coupon.discountPaise,
   );
 };
 
 // Public (customer-facing) coupon shape - only safe fields.
 export const toPublicCoupon = (
-  coupon: Prisma.CouponGetPayload<{ include: { products: { select: { productId: true } } } }>,
+  coupon: Prisma.CouponGetPayload<{
+    include: { products: { select: { productId: true } } };
+  }>,
 ) => ({
   code: coupon.code,
   discountType: coupon.discountType,
   description: describeDiscount(coupon),
   publicDescription: coupon.publicDescription,
   promoHeadline: coupon.promoHeadline,
-  minimumOrderRupees: coupon.minimumOrderPaise ? Math.ceil(coupon.minimumOrderPaise / 100) : null,
-  maximumDiscountRupees: coupon.maximumDiscountPaise ? Math.ceil(coupon.maximumDiscountPaise / 100) : null,
+  minimumOrderRupees: coupon.minimumOrderPaise
+    ? Math.ceil(coupon.minimumOrderPaise / 100)
+    : null,
+  maximumDiscountRupees: coupon.maximumDiscountPaise
+    ? Math.ceil(coupon.maximumDiscountPaise / 100)
+    : null,
   expiresAt: coupon.expiresAt,
   displayPriority: coupon.displayPriority,
   // Eligible product ids let the storefront show offers only on products
@@ -398,5 +484,9 @@ export const toPublicCoupon = (
 // same machine-readable code, so the API can return consistent envelopes.
 export const evaluationToApiError = (evaluation: CouponEvaluation): ApiError =>
   evaluation.ok
-    ? new ApiError(500, 'COUPON_ERROR', 'Coupon evaluation failed unexpectedly.')
+    ? new ApiError(
+        500,
+        "COUPON_ERROR",
+        "Coupon evaluation failed unexpectedly.",
+      )
     : new ApiError(400, evaluation.code, evaluation.message);

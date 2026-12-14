@@ -6,7 +6,9 @@
   "description": "KIEN Sports Private Limited - e-commerce backend API",
   "main": "dist/server.js",
   "type": "commonjs",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",

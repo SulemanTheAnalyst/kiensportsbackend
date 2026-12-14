@@ -1,7 +1,7 @@
-import { Prisma, ProductStatus } from '@prisma/client';
-import { prisma } from '../../lib/prisma';
-import { notFound } from '../../lib/errors';
-import { paiseToRupees } from '../../lib/money';
+import { Prisma, ProductStatus } from "@prisma/client";
+import { prisma } from "../../lib/prisma";
+import { notFound } from "../../lib/errors";
+import { paiseToRupees } from "../../lib/money";
 
 // The serialized product mirrors the frontend `Product` TS interface
 // (src/types/index.ts) so the frontend can swap static imports for API calls.
@@ -10,46 +10,62 @@ type ProductWithRelations = Prisma.ProductGetPayload<{
   include: {
     category: true;
     collection: true;
-    images: { orderBy: { sortOrder: 'asc' } };
-    features: { orderBy: { sortOrder: 'asc' } };
+    images: { orderBy: { sortOrder: "asc" } };
+    features: { orderBy: { sortOrder: "asc" } };
     variants: { include: { inventory: true }; where: { isActive: true } };
   };
 }>;
 
 export const serializeProduct = (p: ProductWithRelations) => {
   const activeVariants = p.variants;
-  const colors = [...new Map(activeVariants.map((v) => [v.colorName, v])).values()].map((v) => ({
+  const colors = [
+    ...new Map(activeVariants.map((v) => [v.colorName, v])).values(),
+  ].map((v) => ({
     name: v.colorName,
     hex: v.colorHex,
     images: p.images
-      .filter((i) => (i.mediaType ?? 'IMAGE') === 'IMAGE')
+      .filter((i) => (i.mediaType ?? "IMAGE") === "IMAGE")
       .filter((i) => !i.colorName || i.colorName === v.colorName)
       .map((i) => i.url),
   }));
-  const available = activeVariants.some((v) => (v.inventory?.availableQty ?? 0) > 0);
+  const available = activeVariants.some(
+    (v) => (v.inventory?.availableQty ?? 0) > 0,
+  );
   return {
     id: p.id,
     name: p.name,
     slug: p.slug,
     category: p.category.world, // 'sport' | 'lifestyle'
     subcategory: p.category.slug,
-    collection: p.collection?.name ?? '',
+    collection: p.collection?.name ?? "",
     price: paiseToRupees(p.pricePaise),
-    compareAtPrice: p.compareAtPaise ? paiseToRupees(p.compareAtPaise) : undefined,
+    compareAtPrice: p.compareAtPaise
+      ? paiseToRupees(p.compareAtPaise)
+      : undefined,
     colors,
-    sizes: [...new Set(activeVariants.map((v) => v.size).filter((s): s is string => !!s))],
-    images: p.images.filter((i) => (i.mediaType ?? 'IMAGE') === 'IMAGE').map((i) => i.url),
+    sizes: [
+      ...new Set(
+        activeVariants.map((v) => v.size).filter((s): s is string => !!s),
+      ),
+    ],
+    images: p.images
+      .filter((i) => (i.mediaType ?? "IMAGE") === "IMAGE")
+      .map((i) => i.url),
     videos: p.images
-      .filter((i) => i.mediaType === 'VIDEO')
+      .filter((i) => i.mediaType === "VIDEO")
       .map((i) => ({ url: i.url, alt: i.alt ?? undefined })),
     description: p.description,
     shortDescription: p.shortDescription,
-    features: p.features.map((f) => ({ title: f.title, description: f.description, icon: f.icon ?? undefined })),
+    features: p.features.map((f) => ({
+      title: f.title,
+      description: f.description,
+      icon: f.icon ?? undefined,
+    })),
     materials: p.materials,
-    dimensions: p.dimensions ?? '',
-    weight: p.weightGrams ? p.weightGrams / 1000 + ' kg' : '',
+    dimensions: p.dimensions ?? "",
+    weight: p.weightGrams ? p.weightGrams / 1000 + " kg" : "",
     capacity: p.capacity ?? undefined,
-    sku: activeVariants[0]?.sku ?? '',
+    sku: activeVariants[0]?.sku ?? "",
     tags: p.tags,
     isFeatured: p.isFeatured,
     isNewArrival: p.isNewArrival,
@@ -73,8 +89,8 @@ export type SerializedProduct = ReturnType<typeof serializeProduct>;
 const productInclude = {
   category: true,
   collection: true,
-  images: { orderBy: { sortOrder: 'asc' as const } },
-  features: { orderBy: { sortOrder: 'asc' as const } },
+  images: { orderBy: { sortOrder: "asc" as const } },
+  features: { orderBy: { sortOrder: "asc" as const } },
   variants: { where: { isActive: true }, include: { inventory: true } },
 } satisfies Prisma.ProductInclude;
 
@@ -88,7 +104,7 @@ export interface ListProductsQuery {
   search?: string;
   page?: number;
   limit?: number;
-  sort?: 'newest' | 'price-asc' | 'price-desc' | 'name';
+  sort?: "newest" | "price-asc" | "price-desc" | "name";
 }
 
 export const listProducts = async (q: ListProductsQuery) => {
@@ -106,19 +122,28 @@ export const listProducts = async (q: ListProductsQuery) => {
   if (q.search && q.search.trim().length >= 2) {
     const s = q.search.trim();
     where.OR = [
-      { name: { contains: s, mode: 'insensitive' } },
+      { name: { contains: s, mode: "insensitive" } },
       { tags: { has: s.toLowerCase() } },
-      { shortDescription: { contains: s, mode: 'insensitive' } },
+      { shortDescription: { contains: s, mode: "insensitive" } },
     ];
   }
   const orderBy: Prisma.ProductOrderByWithRelationInput =
-    q.sort === 'price-asc' ? { pricePaise: 'asc' }
-    : q.sort === 'price-desc' ? { pricePaise: 'desc' }
-    : q.sort === 'name' ? { name: 'asc' }
-    : { createdAt: 'desc' };
+    q.sort === "price-asc"
+      ? { pricePaise: "asc" }
+      : q.sort === "price-desc"
+        ? { pricePaise: "desc" }
+        : q.sort === "name"
+          ? { name: "asc" }
+          : { createdAt: "desc" };
 
   const [items, total] = await Promise.all([
-    prisma.product.findMany({ where, include: productInclude, orderBy, skip: (page - 1) * limit, take: limit }),
+    prisma.product.findMany({
+      where,
+      include: productInclude,
+      orderBy,
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
     prisma.product.count({ where }),
   ]);
   return { data: items.map(serializeProduct), page, limit, total };
@@ -129,17 +154,17 @@ export const getProductBySlug = async (slug: string) => {
     where: { slug, status: ProductStatus.ACTIVE },
     include: productInclude,
   });
-  if (!p) throw notFound('Product not found: ' + slug);
+  if (!p) throw notFound("Product not found: " + slug);
   return serializeProduct(p);
 };
 
 export const listCategories = async (world?: string) => {
   const categories = await prisma.category.findMany({
     where: { isActive: true, ...(world ? { world } : {}) },
-    orderBy: { sortOrder: 'asc' },
+    orderBy: { sortOrder: "asc" },
   });
   const counts = await prisma.product.groupBy({
-    by: ['categoryId'],
+    by: ["categoryId"],
     where: { status: ProductStatus.ACTIVE },
     _count: { _all: true },
   });
@@ -154,9 +179,12 @@ export const listCategories = async (world?: string) => {
 };
 
 export const listCollections = async () => {
-  const collections = await prisma.collection.findMany({ where: { isActive: true }, orderBy: { name: 'asc' } });
+  const collections = await prisma.collection.findMany({
+    where: { isActive: true },
+    orderBy: { name: "asc" },
+  });
   const counts = await prisma.product.groupBy({
-    by: ['collectionId'],
+    by: ["collectionId"],
     where: { status: ProductStatus.ACTIVE },
     _count: { _all: true },
   });

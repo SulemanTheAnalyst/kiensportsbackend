@@ -1,9 +1,19 @@
-import { Router } from 'express';
-import { Prisma, ProductStatus, Product, Category, Collection, ProductImage, ProductFeature, ProductVariant, Inventory } from '@prisma/client';
-import { prisma } from '../../lib/prisma';
-import { requireAuth, requireRole } from '../../middleware/auth';
-import { paiseToRupees } from '../../lib/money';
-import { notFound } from '../../lib/errors';
+import { Router } from "express";
+import {
+  Prisma,
+  ProductStatus,
+  Product,
+  Category,
+  Collection,
+  ProductImage,
+  ProductFeature,
+  ProductVariant,
+  Inventory,
+} from "@prisma/client";
+import { prisma } from "../../lib/prisma";
+import { requireAuth, requireRole } from "../../middleware/auth";
+import { paiseToRupees } from "../../lib/money";
+import { notFound } from "../../lib/errors";
 
 type FullProduct = Product & {
   category: Category;
@@ -40,8 +50,24 @@ const toAdminProduct = (p: FullProduct) => ({
   tags: p.tags,
   seoTitle: p.seoTitle,
   seoDescription: p.seoDescription,
-  images: p.images.map((i) => ({ id: i.id, url: i.url, alt: i.alt, colorName: i.colorName, sortOrder: i.sortOrder, mediaType: i.mediaType, publicId: i.publicId, resourceType: i.resourceType, format: i.format })),
-  features: p.features.map((f) => ({ id: f.id, title: f.title, description: f.description, icon: f.icon, sortOrder: f.sortOrder })),
+  images: p.images.map((i) => ({
+    id: i.id,
+    url: i.url,
+    alt: i.alt,
+    colorName: i.colorName,
+    sortOrder: i.sortOrder,
+    mediaType: i.mediaType,
+    publicId: i.publicId,
+    resourceType: i.resourceType,
+    format: i.format,
+  })),
+  features: p.features.map((f) => ({
+    id: f.id,
+    title: f.title,
+    description: f.description,
+    icon: f.icon,
+    sortOrder: f.sortOrder,
+  })),
   variants: p.variants.map((v) => ({
     id: v.id,
     sku: v.sku,
@@ -67,9 +93,9 @@ const toAdminProduct = (p: FullProduct) => ({
 const fullInclude = {
   category: true,
   collection: true,
-  images: { orderBy: { sortOrder: 'asc' as const } },
-  features: { orderBy: { sortOrder: 'asc' as const } },
-  variants: { include: { inventory: true }, orderBy: { sku: 'asc' as const } },
+  images: { orderBy: { sortOrder: "asc" as const } },
+  features: { orderBy: { sortOrder: "asc" as const } },
+  variants: { include: { inventory: true }, orderBy: { sku: "asc" as const } },
 };
 
 /**
@@ -82,15 +108,21 @@ const fullInclude = {
  * ADMIN role enforced server-side below.
  */
 export const adminCatalogRouter = Router();
-adminCatalogRouter.use(requireAuth, requireRole('ADMIN'));
+adminCatalogRouter.use(requireAuth, requireRole("ADMIN"));
 
-adminCatalogRouter.get('/catalog/products', async (req, res) => {
+adminCatalogRouter.get("/catalog/products", async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 25));
-  const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
-  const status = typeof req.query.status === 'string' ? (req.query.status as ProductStatus) : undefined;
-  const category = typeof req.query.category === 'string' ? req.query.category : undefined;
-  const world = typeof req.query.world === 'string' ? req.query.world : undefined;
+  const search =
+    typeof req.query.search === "string" ? req.query.search.trim() : undefined;
+  const status =
+    typeof req.query.status === "string"
+      ? (req.query.status as ProductStatus)
+      : undefined;
+  const category =
+    typeof req.query.category === "string" ? req.query.category : undefined;
+  const world =
+    typeof req.query.world === "string" ? req.query.world : undefined;
 
   const where: Prisma.ProductWhereInput = {
     ...(status ? { status } : {}),
@@ -99,8 +131,8 @@ adminCatalogRouter.get('/catalog/products', async (req, res) => {
     ...(search
       ? {
           OR: [
-            { name: { contains: search, mode: 'insensitive' } },
-            { slug: { contains: search, mode: 'insensitive' } },
+            { name: { contains: search, mode: "insensitive" } },
+            { slug: { contains: search, mode: "insensitive" } },
           ],
         }
       : {}),
@@ -110,7 +142,7 @@ adminCatalogRouter.get('/catalog/products', async (req, res) => {
     prisma.product.findMany({
       where,
       include: fullInclude,
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
       skip: (page - 1) * limit,
       take: limit,
     }),
@@ -127,12 +159,12 @@ adminCatalogRouter.get('/catalog/products', async (req, res) => {
 
 // Full record of a single product for the admin edit form. Accepts either the
 // product id or its slug (the existing admin product list links by slug).
-adminCatalogRouter.get('/catalog/products/:productId', async (req, res) => {
+adminCatalogRouter.get("/catalog/products/:productId", async (req, res) => {
   const key = String(req.params.productId);
   const product = await prisma.product.findFirst({
     where: { OR: [{ id: key }, { slug: key }] },
     include: fullInclude,
   });
-  if (!product) throw notFound('Product not found');
+  if (!product) throw notFound("Product not found");
   res.json({ data: toAdminProduct(product) });
 });
