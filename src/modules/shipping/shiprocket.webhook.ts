@@ -18,7 +18,7 @@ const trackingPayloadSchema = z
     shipment_status: z.string().optional(),
     shipment_status_id: z.union([z.number(), z.string()]).optional(),
     current_timestamp: z.string().optional(),
-    scans: z.array(z.record(z.unknown())).optional(),
+    scans: z.array(z.record(z.string(), z.unknown())).optional(),
   })
   .passthrough();
 

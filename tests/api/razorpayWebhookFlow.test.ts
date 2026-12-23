@@ -422,7 +422,6 @@ run("razorpay webhook payment flow (integration)", () => {
       orderBy: { createdAt: "asc" },
     });
 
-    console.log("ACTUAL CANCELLATION EVENTS:", cancelledEventRows);
 
     const cancelledEvents = cancelledEventRows.length;
 

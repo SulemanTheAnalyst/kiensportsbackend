@@ -114,6 +114,12 @@ const featureUpdateSchema = z.object({
 });
 
 const productUpdateSchema = productBodySchema.partial().extend({
+  status: z.enum(["DRAFT", "ACTIVE", "ARCHIVED"]).optional(),
+  isFeatured: z.boolean().optional(),
+  isNewArrival: z.boolean().optional(),
+  isBestSeller: z.boolean().optional(),
+  materials: z.array(z.string().max(120)).optional(),
+  tags: z.array(z.string().max(40)).optional(),
   images: z.array(imageUpdateSchema).optional(),
   features: z.array(featureUpdateSchema).optional(),
 });
