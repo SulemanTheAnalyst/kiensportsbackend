@@ -778,3 +778,129 @@ model CodCollection {
   @@index([collectedAt])
   @@index([collectedBy])
 }
+
+// ---------------------------------------------------------------- website CMS
+
+enum WebsitePageStatus {
+  DRAFT
+  PUBLISHED
+  UNPUBLISHED
+}
+
+enum WebsiteSectionType {
+  HERO_CAROUSEL
+  SHOPPING_BENEFITS
+  WORLD_COLLECTIONS
+  PRODUCT_COLLECTION
+  ATHLETE_MOMENTUM
+  PRODUCT_FEATURES
+  PROMOTIONAL_OFFERS
+  BRAND_STORY
+}
+
+enum MediaAssetType {
+  IMAGE
+  VIDEO
+}
+
+enum ScheduledPublicationStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+// Website content is separate from BusinessSetting, which remains reserved
+// for operational settings. PageSection.content is the editable draft;
+// publishedSnapshot is the last complete page payload exposed publicly.
+model WebsitePage {
+  id                String            @id @default(cuid())
+  slug              String            @unique
+  title             String
+  status            WebsitePageStatus @default(DRAFT)
+  publishedSnapshot Json?
+  publishedAt       DateTime?
+  seoTitle          String?
+  seoDescription    String?
+  seoImageUrl       String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  sections              PageSection[]
+  versions              ContentVersion[]
+  scheduledPublications ScheduledPublication[]
+
+  @@index([status, updatedAt])
+}
+
+model PageSection {
+  id        String             @id @default(cuid())
+  pageId    String
+  type      WebsiteSectionType
+  name      String
+  content   Json
+  isEnabled Boolean            @default(true)
+  sortOrder Int                @default(0)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  page WebsitePage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@index([pageId, sortOrder])
+  @@index([pageId, isEnabled])
+}
+
+model MediaAsset {
+  id           String         @id @default(cuid())
+  url          String
+  publicId     String?
+  resourceType String?
+  mediaType    MediaAssetType
+  format       String?
+  fileName     String
+  altText      String?
+  category     String         @default("GENERAL")
+  width        Int?
+  height       Int?
+  bytes        Int?
+  createdBy    String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([category, createdAt])
+  @@index([mediaType, createdAt])
+  @@index([publicId])
+}
+
+model ContentVersion {
+  id          String   @id @default(cuid())
+  pageId      String
+  version     Int
+  snapshot    Json
+  publishedBy String?
+  publishedAt DateTime @default(now())
+  changeNote  String?
+
+  page WebsitePage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@unique([pageId, version])
+  @@index([pageId, publishedAt])
+}
+
+model ScheduledPublication {
+  id          String                     @id @default(cuid())
+  pageId      String
+  publishAt   DateTime
+  status      ScheduledPublicationStatus @default(PENDING)
+  createdBy   String?
+  processedAt DateTime?
+  error       String?
+  createdAt   DateTime                   @default(now())
+  updatedAt   DateTime                   @updatedAt
+
+  page WebsitePage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@index([status, publishAt])
+  @@index([pageId, status])
+}
+
