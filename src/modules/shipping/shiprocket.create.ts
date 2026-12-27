@@ -188,7 +188,6 @@ export const createPrepaidShiprocketOrder = async (
       },
     });
 
-    const fullName = [address.firstName, address.lastName].filter(Boolean).join(" ");
     const payload: ShiprocketCreateOrderPayload = {
       order_id: reference,
       order_date: new Date().toISOString().slice(0, 19).replace("T", " "),
@@ -224,7 +223,7 @@ export const createPrepaidShiprocketOrder = async (
       weight: shipment.weightGrams / 1000,
     };
 
-    return { shipmentId: updated.id, orderNumber: order.orderNumber, reference, payload, customerName: fullName };
+    return { shipmentId: updated.id, orderNumber: order.orderNumber, reference, payload };
   }, { timeout: 15000 });
 
   try {
