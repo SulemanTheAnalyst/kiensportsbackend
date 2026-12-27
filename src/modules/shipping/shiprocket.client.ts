@@ -177,3 +177,76 @@ export const checkShiprocketServiceability = async (params: {
     },
   );
 };
+
+// Shiprocket custom-order payload. Amounts are in rupees as required by Shiprocket.
+export interface ShiprocketCreateOrderPayload {
+  order_id: string;
+  order_date: string;
+  pickup_location: string;
+  billing_customer_name: string;
+  billing_last_name: string;
+  billing_address: string;
+  billing_address_2?: string;
+  billing_city: string;
+  billing_pincode: string;
+  billing_state: string;
+  billing_country: "India";
+  billing_email: string;
+  billing_phone: string;
+  shipping_is_billing: true;
+  order_items: Array<{
+    name: string;
+    sku: string;
+    units: number;
+    selling_price: number;
+  }>;
+  payment_method: "Prepaid" | "COD";
+  sub_total: number;
+  length: number;
+  breadth: number;
+  height: number;
+  weight: number;
+}
+
+export interface ShiprocketCreateOrderResponse {
+  order_id?: number | string;
+  shipment_id?: number | string;
+  status?: number | string;
+  message?: string;
+  [key: string]: unknown;
+}
+
+/**
+ * Creates a Shiprocket custom order.
+ *
+ * IMPORTANT: This is a non-idempotent write. A timeout can occur after
+ * Shiprocket has accepted the request. Callers must persist an IN_PROGRESS
+ * attempt before invoking this method and mark uncertain outcomes UNKNOWN.
+ * Never blindly retry this operation after a timeout; reconcile with
+ * Shiprocket's order/shipment read APIs first.
+ */
+export const createShiprocketOrder = async (
+  payload: ShiprocketCreateOrderPayload,
+): Promise<ShiprocketCreateOrderResponse> => {
+  const result = await shiprocketRequest<ShiprocketCreateOrderResponse>(
+    "/orders/create/adhoc",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (
+    !result ||
+    result.order_id == null ||
+    result.shipment_id == null ||
+    (result.status != null && String(result.status) === "0")
+  ) {
+    throw new Error(
+      result?.message ?? "Shiprocket did not confirm order creation.",
+    );
+  }
+
+  return result;
+};
+
