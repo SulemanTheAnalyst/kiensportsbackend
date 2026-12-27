@@ -188,7 +188,7 @@ export interface ShiprocketCreateOrderPayload {
   billing_address: string;
   billing_address_2?: string;
   billing_city: string;
-  billing_pincode: string;
+  billing_pincode: number;
   billing_state: string;
   billing_country: "India";
   billing_email: string;
