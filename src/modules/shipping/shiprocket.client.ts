@@ -192,16 +192,28 @@ export interface ShiprocketCreateOrderPayload {
   billing_state: string;
   billing_country: "India";
   billing_email: string;
-  billing_phone: string;
+  billing_phone: number;
+  shipping_customer_name: string;
+  shipping_last_name: string;
+  shipping_address: string;
+  shipping_address_2?: string;
+  shipping_city: string;
+  shipping_pincode: number;
+  shipping_state: string;
+  shipping_country: "India";
+  shipping_email: string;
+  shipping_phone: number;
   shipping_is_billing: true;
   order_items: Array<{
     name: string;
     sku: string;
     units: number;
     selling_price: number;
+    discount?: number;
   }>;
   payment_method: "Prepaid" | "COD";
   sub_total: number;
+  shipping_charges: number;
   length: number;
   breadth: number;
   height: number;
@@ -250,3 +262,15 @@ export const createShiprocketOrder = async (
   return result;
 };
 
+
+
+/** Read-only reconciliation helpers. These never create or modify shipments. */
+export const getShiprocketOrder = async (orderId: number | string) =>
+  shiprocketRequest<unknown>(`/orders/show/${encodeURIComponent(String(orderId))}`, {
+    method: "GET",
+  });
+
+export const getShiprocketShipment = async (shipmentId: number | string) =>
+  shiprocketRequest<unknown>(`/shipments/${encodeURIComponent(String(shipmentId))}`, {
+    method: "GET",
+  });
