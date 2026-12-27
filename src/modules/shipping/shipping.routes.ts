@@ -8,6 +8,7 @@ import { notifyOrderShipped } from "../email/order.emails";
 import { env } from "../../config/env";
 import { checkShiprocketServiceability } from "./shiprocket.client";
 import { prepareShiprocketShipment } from "./shiprocket.fulfilment";
+import { createPrepaidShiprocketOrder } from "./shiprocket.create";
 import { canTransitionOrderStatus } from "../order/order.transitions";
 
 // Shipping is stored as data; carrier integration is a future provider
@@ -308,5 +309,24 @@ adminShippingRouter.post(
       req.ip,
     );
     res.json({ data: result });
+  },
+);
+
+
+// Explicit external write: creates a Shiprocket order for an eligible prepaid
+// shipment. COD is blocked in the service until partial-COD amount handling
+// has been confirmed. AWB assignment and pickup remain separate actions.
+adminShippingRouter.post(
+  "/shipping/orders/:orderNumber/shiprocket/create",
+  validate({
+    params: z.object({ orderNumber: z.string().min(6).max(40) }),
+  }),
+  async (req: Request, res: Response) => {
+    const result = await createPrepaidShiprocketOrder(
+      String(req.params.orderNumber),
+      req.user!.sub,
+      req.ip,
+    );
+    res.status(201).json({ data: result });
   },
 );
