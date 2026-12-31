@@ -2,9 +2,9 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma";
 import { validate } from "../../middleware/validate";
-import { optionalAuth } from "../../middleware/auth";
+import { optionalAuth, requireAuth } from "../../middleware/auth";
 import { apiLimiter } from "../../middleware/errorHandler";
-import { ApiError, badRequest } from "../../lib/errors";
+import { ApiError, badRequest, unauthorized } from "../../lib/errors";
 import { paiseToRupees } from "../../lib/money";
 import { getOrCreateCart } from "../cart/cart.session";
 import { getShippingRule } from "../settings/settings.service";
@@ -67,11 +67,12 @@ couponRouter.get("/", async (req, res) => {
   });
 });
 
-// Validate a coupon against the CALLER'S REAL cart (cookie / auth resolved).
+// Validate a coupon against the authenticated customer's real cart.
 // Returns the calculated discount and authoritative totals, or a typed
 // error. Rate limited to prevent code enumeration.
 couponRouter.post(
   "/validate",
+  requireAuth,
   apiLimiter(10 * 60_000, 30),
   validate({ body: z.object({ code: z.string().min(2).max(40), email: z.string().email().max(254).optional() }) }),
   async (req, res) => {
@@ -101,14 +102,13 @@ couponRouter.post(
     );
     if (!evaluation.ok) throw evaluationToApiError(evaluation);
 
-    // Customer eligibility needs the email; guests only get order-history
-    // based checks on their (not yet known) email, so skip for guests here -
-    // it is enforced at order creation where the email is known.
+    // Recheck the authenticated account and checkout email; the order transaction repeats this under lock.
     if (req.user?.sub) {
       const user = await prisma.user.findUnique({
         where: { id: req.user.sub },
       });
-      if (user) {
+      if (!user?.isActive) throw unauthorized("Customer session expired");
+      {
         const ineligible = await checkCustomerEligibility(prisma, coupon, {
           userId: user.id,
           email: (req.body.email ?? user.email).toLowerCase(),
@@ -132,6 +132,7 @@ couponRouter.post(
       },
     });
 
+    if (totals.totalPaise < 100) throw badRequest("This coupon leaves less than ₹1 payable. Please adjust your coupon or bag.");
     res.json({
       data: {
         coupon: {
