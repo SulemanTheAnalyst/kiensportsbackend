@@ -121,3 +121,7 @@ Third-party dependencies remain governed by their own open-source licenses.
 ## Shipping provider integration
 
 See [docs/SHIPROCKET.md](docs/SHIPROCKET.md) for Shiprocket configuration and the current integration scope.
+
+### Product media storage
+
+Cloudflare R2 is the only product upload storage provider. See [R2 setup and legacy media cleanup](docs/MEDIA_STORAGE.md).

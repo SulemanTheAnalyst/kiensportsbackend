@@ -17,6 +17,6 @@
     "sourceMap": true,
     "types": ["node"]
   },
-  "include": ["src/**/*", "prisma/seed.ts", "tests/**/*"],
+  "include": ["src/**/*", "prisma/seed.ts", "tests/**/*", "scripts/**/*"],
   "exclude": ["node_modules", "dist"]
 }

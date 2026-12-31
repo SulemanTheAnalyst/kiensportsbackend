@@ -7,7 +7,7 @@ import {
   imageStorageConfigured,
   maxImageBytes,
   maxVideoBytes,
-  missingCloudinaryVars,
+  missingStorageVars,
   uploadMedia,
   type MediaType,
 } from "./image.storage";
@@ -24,10 +24,10 @@ import {
  *
  * POST /admin/media?filename=clip.mp4   (images AND videos)
  *   - images: JPEG/PNG/WebP, <= 5 MB
- *   - videos: MP4/WebM, <= 100 MB (Cloudinary free-plan cap)
+ *   - videos: MP4/WebM, <= 100 MB
  *   - 201 { data: { url, mediaType, publicId, resourceType, format } }
  *
- * Both return 503 STORAGE_NOT_CONFIGURED when the required Cloudinary env
+ * Both return 503 STORAGE_NOT_CONFIGURED when the Cloudflare R2 env
  * vars are missing or empty; the error names exactly which variables are
  * missing (names only, never values).
  */
@@ -35,14 +35,14 @@ export const adminImagesRouter = Router();
 adminImagesRouter.use(requireAuth, requireRole("ADMIN"));
 
 const storageNotConfigured = (res: Response) => {
-  const missing = missingCloudinaryVars();
+  const missing = missingStorageVars();
   return res.status(503).json({
     error: {
       code: "STORAGE_NOT_CONFIGURED",
       message:
-        "Media storage is not configured on the server. Missing or empty environment variables: " +
+        "Cloudflare R2 is not configured on the server. Missing or invalid environment variables: " +
         (missing.length > 0 ? missing.join(", ") : "unknown") +
-        ". Set them on the backend service (Render → Environment), then redeploy.",
+        ". Set them on the backend service, then redeploy.",
       missingVariables: missing,
     },
   });
@@ -80,7 +80,7 @@ adminImagesRouter.post(
     } catch (err) {
       console.error(
         "image upload failed:",
-        err instanceof Error ? err.message : err,
+        "Provider request failed",
       );
       return res.status(502).json({
         error: {
@@ -128,7 +128,7 @@ adminImagesRouter.post(
     } catch (err) {
       console.error(
         "media upload failed:",
-        err instanceof Error ? err.message : err,
+        "Provider request failed",
       );
       return res.status(502).json({
         error: {

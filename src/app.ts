@@ -93,7 +93,7 @@ export const createApp = (): Express => {
       data: {
         status: "ok",
         email: { sendingConfigured: emailStatus().sendingConfigured },
-        storage: { configured: imageStorageConfigured() },
+        storage: { configured: imageStorageConfigured(), provider: "r2" },
       },
     }),
   );

@@ -5,16 +5,16 @@ import bcrypt from "bcryptjs";
 
 // Integration test for the unified product-media workflow (images + videos).
 // Requires a running Postgres and a migrated+seeded database; skips when
-// DATABASE_URL is not configured. CI has no Cloudinary credentials, so the
+// DATABASE_URL is not configured. CI has no R2 credentials, so the
 // storage module's test seam (__setStorageForTests) injects a fake - no real
 // uploads are performed and no credentials are used or logged.
 //
 // Covers:
 // - POST /admin/media: 401/403, 400 unsupported type, 400 oversized image and
 //   video (limits lowered via __setMediaLimitsForTests), 503 listing the
-//   missing Cloudinary variable NAMES (never values), 502 when Cloudinary
+//   missing R2 variable NAMES (never values), 502 when R2
 //   fails, 201 for JPEG/PNG/WebP images and MP4/WebM videos
-// - configuration detection (missingCloudinaryVars / imageStorageConfigured)
+// - configuration detection (missingStorageVars / imageStorageConfigured)
 // - product creation and PATCH with mixed images + videos persisting
 //   mediaType/publicId/resourceType/format
 // - safe destruction: an asset still referenced by another product is never
@@ -68,11 +68,12 @@ run("admin product media (images + videos)", () => {
         if (fail) throw new Error("boom");
         uploads.push({ mediaType, bytes: buffer.length });
         const n = uploads.length;
+        const key = `kiensports/products/12345678-1234-1234-1234-${String(n).padStart(12, "0")}.${mediaType === "VIDEO" ? "mp4" : "png"}`;
         const resourceType: "image" | "video" =
           mediaType === "VIDEO" ? "video" : "image";
         return {
-          url: `https://res.cloudinary.com/test/${resourceType}/upload/v1/kiensports/products/fake-${n}`,
-          publicId: `kiensports/products/fake-${n}`,
+          url: `https://media.example.com/${key}`,
+          publicId: key,
           resourceType,
           format: mediaType === "VIDEO" ? "mp4" : "png",
         };
@@ -118,37 +119,33 @@ run("admin product media (images + videos)", () => {
 
   // ---- Configuration detection -------------------------------------------
 
-  it("missingCloudinaryVars lists the exact missing variable names", async () => {
-    const { missingCloudinaryVars, imageStorageConfigured } =
+  it("missingStorageVars lists exact R2 variable names", async () => {
+    const { missingStorageVars, imageStorageConfigured } =
       await import("../../src/modules/admin/image.storage");
-    const saved: Record<string, string | undefined> = {};
-    for (const name of [
-      "CLOUDINARY_CLOUD_NAME",
-      "CLOUDINARY_API_KEY",
-      "CLOUDINARY_API_SECRET",
-    ]) {
-      saved[name] = process.env[name];
-      delete process.env[name];
-    }
-    expect(missingCloudinaryVars()).toEqual([
-      "CLOUDINARY_CLOUD_NAME",
-      "CLOUDINARY_API_KEY",
-      "CLOUDINARY_API_SECRET",
-    ]);
-    expect(imageStorageConfigured()).toBe(false);
-    process.env.CLOUDINARY_CLOUD_NAME = "  "; // whitespace-only counts as empty
-    process.env.CLOUDINARY_API_KEY = "test-key";
-    expect(missingCloudinaryVars()).toEqual([
-      "CLOUDINARY_CLOUD_NAME",
-      "CLOUDINARY_API_SECRET",
-    ]);
-    process.env.CLOUDINARY_CLOUD_NAME = "demo";
-    process.env.CLOUDINARY_API_SECRET = "test-secret";
-    expect(missingCloudinaryVars()).toEqual([]);
-    expect(imageStorageConfigured()).toBe(true);
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
+    const config = {
+      R2_ACCOUNT_ID: "a".repeat(32),
+      R2_BUCKET: "test-media",
+      R2_ACCESS_KEY_ID: "test-access",
+      R2_SECRET_ACCESS_KEY: "test-secret",
+      R2_PUBLIC_BASE_URL: "https://media.example.com",
+    };
+    const names = Object.keys(config);
+    const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
+    try {
+      for (const name of names) delete process.env[name];
+      expect(missingStorageVars()).toEqual(names);
+      expect(imageStorageConfigured()).toBe(false);
+      Object.assign(process.env, config);
+      expect(missingStorageVars()).toEqual([]);
+      expect(imageStorageConfigured()).toBe(true);
+      process.env.R2_SECRET_ACCESS_KEY = " ";
+      expect(missingStorageVars()).toEqual(["R2_SECRET_ACCESS_KEY"]);
+      expect(imageStorageConfigured()).toBe(false);
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
     }
   });
 
@@ -179,9 +176,11 @@ run("admin product media (images + videos)", () => {
 
   it("503 names the missing environment variables (names only) when unconfigured", async () => {
     const names = [
-      "CLOUDINARY_CLOUD_NAME",
-      "CLOUDINARY_API_KEY",
-      "CLOUDINARY_API_SECRET",
+      "R2_ACCOUNT_ID",
+      "R2_BUCKET",
+      "R2_ACCESS_KEY_ID",
+      "R2_SECRET_ACCESS_KEY",
+      "R2_PUBLIC_BASE_URL",
     ] as const;
 
     const saved = Object.fromEntries(
@@ -285,7 +284,7 @@ run("admin product media (images + videos)", () => {
         expect(res.status).toBe(201);
         expect(res.body.data.mediaType).toBe(expectedType);
         expect(String(res.body.data.url)).toContain(
-          expectedType === "VIDEO" ? "/video/upload/" : "/image/upload/",
+          expectedType === "VIDEO" ? ".mp4" : ".png",
         );
         expect(typeof res.body.data.publicId).toBe("string");
         expect(res.body.data.resourceType).toBe(
@@ -546,7 +545,7 @@ run("admin product media (images + videos)", () => {
     expect(res.status).toBe(200);
     const images: string[] = res.body.data.images;
     expect(images.length).toBe(1);
-    expect(images[0]).not.toContain("/video/upload/");
+    expect(images[0]).not.toMatch(/\.(mp4|webm|mov)$/);
     const videos: { url: string }[] = res.body.data.videos;
     expect(videos.length).toBe(1);
     expect(videos[0].url).toBe(videoUrl);
@@ -565,7 +564,7 @@ run("admin product media (images + videos)", () => {
     for (const p of products) {
       expect(Array.isArray(p.images)).toBe(true);
       for (const url of p.images) {
-        expect(url).not.toContain("/video/upload/");
+        expect(url).not.toMatch(/\.(mp4|webm|mov)$/);
       }
     }
   });
