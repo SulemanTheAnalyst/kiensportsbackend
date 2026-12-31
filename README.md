@@ -121,3 +121,7 @@ Third-party dependencies remain governed by their own open-source licenses.
 ## Shipping provider integration
 
 See [docs/SHIPROCKET.md](docs/SHIPROCKET.md) for Shiprocket configuration and the current integration scope.
+
+### Product media storage
+
+Cloudinary remains the default; Cloudflare R2 is supported via environment configuration. See [media storage setup and migration](docs/MEDIA_STORAGE.md).

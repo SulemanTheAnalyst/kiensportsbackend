@@ -1,19 +1,22 @@
 import crypto from "crypto";
+import { missingR2Vars, parseR2Url, r2Impl } from "./r2.storage";
 
 // ---------------------------------------------------------------------------
-// Product media storage (Cloudinary, signed REST upload - no SDK dependency).
+// Product media storage (Cloudinary or Cloudflare R2).
 //
 // Product media must live in external object storage: the Render service
 // filesystem is ephemeral, so anything written locally is lost on the next
 // deploy. The backend only ever stores the resulting HTTPS url plus a few
 // metadata columns in the ProductImage table (no blobs in the database).
 //
-// Configuration (server-side env only, NEVER exposed to the frontend):
+// Configuration (server-side env only, NEVER exposed to the frontend).
+// MEDIA_STORAGE_PROVIDER selects Cloudinary (default) or R2; see .env.example.
+// Cloudinary-specific settings:
 //   CLOUDINARY_CLOUD_NAME   (required)
 //   CLOUDINARY_API_KEY      (required)
 //   CLOUDINARY_API_SECRET   (required)
 //   CLOUDINARY_FOLDER_NAME  (optional; defaults to "kiensports/products")
-// When a required variable is missing OR EMPTY, the upload endpoints return
+// When a selected provider variable is missing or invalid, upload endpoints return
 // 503 STORAGE_NOT_CONFIGURED and name exactly which variables are missing
 // (names only - values are never logged or returned).
 //
@@ -25,7 +28,7 @@ import crypto from "crypto";
 // ---------------------------------------------------------------------------
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB per image
-export const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB per video (Cloudinary free-plan cap)
+export const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB per video
 
 export type MediaType = "IMAGE" | "VIDEO";
 /** Discriminated so a mediaType check narrows the detected kind. */
@@ -176,11 +179,32 @@ const cloudinaryImpl: StorageImpl = {
   },
 };
 
-let impl: StorageImpl = cloudinaryImpl;
+export type StorageProvider = "cloudinary" | "r2";
+export function storageProvider(): StorageProvider | null {
+  const selected = (process.env.MEDIA_STORAGE_PROVIDER ?? "cloudinary").trim().toLowerCase();
+  return selected === "cloudinary" || selected === "r2" ? selected : null;
+}
+export function missingStorageVars(): string[] {
+  switch (storageProvider()) {
+    case "cloudinary": return missingCloudinaryVars();
+    case "r2": return missingR2Vars();
+    default: return ["MEDIA_STORAGE_PROVIDER"];
+  }
+}
 
-/** Test seam: inject a fake storage implementation (CI has no Cloudinary). */
+let testImpl: StorageImpl | null = null;
+function activeStorage(): StorageImpl | null {
+  if (testImpl) return testImpl;
+  switch (storageProvider()) {
+    case "cloudinary": return cloudinaryImpl;
+    case "r2": return r2Impl;
+    default: return null;
+  }
+}
+
+/** Test seam: inject a fake storage implementation. */
 export const __setStorageForTests = (next: StorageImpl | null): void => {
-  impl = next ?? cloudinaryImpl;
+  testImpl = next;
 };
 
 // Size limits are read through these helpers so tests can exercise the
@@ -197,7 +221,7 @@ export const __setMediaLimitsForTests = (
 export const maxImageBytes = (): number => limits.image;
 export const maxVideoBytes = (): number => limits.video;
 
-export const imageStorageConfigured = (): boolean => impl.configured();
+export const imageStorageConfigured = (): boolean => activeStorage()?.configured() ?? false;
 
 /**
  * Extract { publicId, resourceType } from one of our delivery urls:
@@ -205,27 +229,45 @@ export const imageStorageConfigured = (): boolean => impl.configured();
  *   https://res.cloudinary.com/<cloud>/video/upload/v123/<publicid>.<ext>
  * Returns null when the url does not belong to our Cloudinary cloud.
  */
-export function parseStoredUrl(
+export function parseCloudinaryUrl(
   url: string,
 ): { publicId: string; resourceType: "image" | "video" } | null {
   const cloudName = envValue("CLOUDINARY_CLOUD_NAME");
   if (!cloudName) return null;
-  for (const resourceType of ["image", "video"] as const) {
-    const prefix = `https://res.cloudinary.com/${cloudName}/${resourceType}/upload/`;
-    if (!url.startsWith(prefix)) continue;
-    const segments = url.slice(prefix.length).split("?")[0].split("/");
-    if (segments.length > 1 && /^v\d+$/.test(segments[0])) segments.shift(); // strip version
-    const last = segments[segments.length - 1];
+  try {
+    const parsed = new URL(url);
+    if (parsed.origin !== "https://res.cloudinary.com" || parsed.username ||
+        parsed.password || parsed.search || parsed.hash) return null;
+    const segments = parsed.pathname.slice(1).split("/");
+    const [cloud, resourceType, delivery] = segments.splice(0, 3);
+    if (cloud !== cloudName || (resourceType !== "image" && resourceType !== "video") ||
+        delivery !== "upload") return null;
+    // Only direct delivery URLs, not transformation URLs, are safe to delete.
+    if (!/^v\d+$/.test(segments.shift() ?? "")) return null;
+    const last = segments.pop() ?? "";
     const dot = last.lastIndexOf(".");
-    if (dot > 0) segments[segments.length - 1] = last.slice(0, dot);
-    const id = segments.join("/");
-    if (!id) return null;
-    return { publicId: id, resourceType };
+    if (dot <= 0) return null;
+    segments.push(last.slice(0, dot));
+    const publicId = segments.join("/");
+    if (segments.some(segment => !/^[a-zA-Z0-9_-]+$/.test(segment))) return null;
+    const folder = envValue("CLOUDINARY_FOLDER_NAME") ?? "kiensports/products";
+    if (!publicId.startsWith(folder + "/")) return null;
+    return { publicId, resourceType };
+  } catch {
+    return null;
   }
-  return null;
 }
 
-/** True when the url points into our own Cloudinary storage (safe to destroy). */
+export function parseStoredUrl(url: string): {
+  publicId: string; resourceType: "image" | "video"; provider: StorageProvider;
+} | null {
+  const r2 = parseR2Url(url);
+  if (r2) return { ...r2, provider: "r2" };
+  const cloudinary = parseCloudinaryUrl(url);
+  return cloudinary ? { ...cloudinary, provider: "cloudinary" } : null;
+}
+
+/** True only for recognized direct URLs in our configured storage. */
 export const isOurStorageUrl = (url: string): boolean =>
   parseStoredUrl(url) !== null;
 
@@ -266,30 +308,38 @@ export function detectImageType(buf: Buffer): "jpeg" | "png" | "webp" | null {
   return detected && detected.mediaType === "IMAGE" ? detected.kind : null;
 }
 
-export const uploadMedia = (
+export const uploadMedia = async (
   buffer: Buffer,
   filename: string,
   mediaType: MediaType,
-): Promise<StoredMedia> => impl.upload(buffer, filename, mediaType);
+): Promise<StoredMedia> => {
+  const impl = activeStorage();
+  if (!impl?.configured()) throw new Error("Media storage is not configured");
+  return impl.upload(buffer, filename, mediaType);
+};
 
 /**
- * Best-effort removal of a stored asset. Uses the stored publicId/resourceType
- * when the row has them; otherwise parses the delivery url. Assets that are
- * not in our storage (e.g. legacy Unsplash urls) are left untouched. Storage
- * errors never bubble up - the product row is already gone at this point.
+ * Physical deletion is disabled by default during migration. Removing a
+ * product/media row still works. When explicitly enabled, route deletion by
+ * verified URL ownership, never the currently selected upload provider.
  */
 export const destroyImage = async (ref: StoredMediaRef): Promise<void> => {
   try {
-    const resolved =
-      ref.publicId && ref.resourceType
+    if (testImpl) {
+      const resolved = ref.publicId && ref.resourceType
         ? { publicId: ref.publicId, resourceType: ref.resourceType }
         : parseStoredUrl(ref.url);
-    if (!resolved) return; // not one of ours - leave it alone
-    await impl.destroy(resolved);
-  } catch (err) {
-    console.error(
-      "media destroy failed (ignored, asset left orphaned):",
-      err instanceof Error ? err.message : err,
-    );
+      if (resolved) await testImpl.destroy(resolved);
+      return;
+    }
+    if (process.env.MEDIA_STORAGE_DELETE_ENABLED !== "true") return;
+    const resolved = parseStoredUrl(ref.url);
+    if (!resolved || (ref.publicId && ref.publicId !== resolved.publicId) ||
+        (ref.resourceType && ref.resourceType !== resolved.resourceType)) return;
+    const impl = resolved.provider === "r2" ? r2Impl : cloudinaryImpl;
+    if (impl.configured()) await impl.destroy(resolved);
+  } catch {
+    // SDK errors can contain request metadata; do not log credentials or URLs.
+    console.error("media destroy failed (ignored, asset retained)");
   }
 };

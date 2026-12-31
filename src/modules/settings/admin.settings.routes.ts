@@ -17,7 +17,8 @@ import {
 } from "../settings/settings.service";
 import {
   imageStorageConfigured,
-  missingCloudinaryVars,
+  missingStorageVars,
+  storageProvider,
 } from "../admin/image.storage";
 
 // Admin Settings: backend-managed business configuration.
@@ -311,19 +312,19 @@ adminSettingsRouter.get("/system-health", async (_req, res) => {
           note: "Shiprocket is enabled but credentials are missing.",
         };
 
-  // Configuration-only check. No Cloudinary API request is performed.
+  // Configuration-only check. No storage API request is performed.
   const storageConfigured = imageStorageConfigured();
-  const storageMissing = storageConfigured ? [] : missingCloudinaryVars();
+  const storageMissing = storageConfigured ? [] : missingStorageVars();
 
   const productMediaStorage = storageConfigured
     ? {
         status: "CONFIGURED",
-        note: "Cloudinary credentials are present. Live connectivity is unverified.",
+        note: `${storageProvider() === "r2" ? "Cloudflare R2" : "Cloudinary"} credentials are present. Live connectivity is unverified.`,
       }
     : {
         status: "NOT_CONFIGURED",
         note: storageMissing.length
-          ? `Missing environment variables: ${storageMissing.join(", ")}.`
+          ? `Missing or invalid environment variables: ${storageMissing.join(", ")}.`
           : "No backend media storage is configured.",
       };
 
