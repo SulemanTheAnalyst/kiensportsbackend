@@ -18,7 +18,6 @@ import {
 import {
   imageStorageConfigured,
   missingStorageVars,
-  storageProvider,
 } from "../admin/image.storage";
 
 // Admin Settings: backend-managed business configuration.
@@ -319,7 +318,7 @@ adminSettingsRouter.get("/system-health", async (_req, res) => {
   const productMediaStorage = storageConfigured
     ? {
         status: "CONFIGURED",
-        note: `${storageProvider() === "r2" ? "Cloudflare R2" : "Cloudinary"} credentials are present. Live connectivity is unverified.`,
+        note: "Cloudflare R2 credentials are present. Live connectivity is unverified.",
       }
     : {
         status: "NOT_CONFIGURED",

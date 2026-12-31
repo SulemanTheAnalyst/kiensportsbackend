@@ -21,7 +21,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:admin": "tsx prisma/admin.ts",
     "db:studio": "prisma studio",
-    "media:migrate-r2": "tsx scripts/migrate-cloudinary-media.ts"
+    "media:clear-legacy": "tsx scripts/clear-legacy-media.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1200.0",

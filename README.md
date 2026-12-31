@@ -124,4 +124,4 @@ See [docs/SHIPROCKET.md](docs/SHIPROCKET.md) for Shiprocket configuration and th
 
 ### Product media storage
 
-Cloudinary remains the default; Cloudflare R2 is supported via environment configuration. See [media storage setup and migration](docs/MEDIA_STORAGE.md).
+Cloudflare R2 is the only product upload storage provider. See [R2 setup and legacy media cleanup](docs/MEDIA_STORAGE.md).

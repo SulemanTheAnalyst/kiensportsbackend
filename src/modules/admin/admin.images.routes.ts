@@ -27,7 +27,7 @@ import {
  *   - videos: MP4/WebM, <= 100 MB
  *   - 201 { data: { url, mediaType, publicId, resourceType, format } }
  *
- * Both return 503 STORAGE_NOT_CONFIGURED when the selected storage provider env
+ * Both return 503 STORAGE_NOT_CONFIGURED when the Cloudflare R2 env
  * vars are missing or empty; the error names exactly which variables are
  * missing (names only, never values).
  */
@@ -40,7 +40,7 @@ const storageNotConfigured = (res: Response) => {
     error: {
       code: "STORAGE_NOT_CONFIGURED",
       message:
-        "Media storage is not configured on the server. Missing or invalid environment variables: " +
+        "Cloudflare R2 is not configured on the server. Missing or invalid environment variables: " +
         (missing.length > 0 ? missing.join(", ") : "unknown") +
         ". Set them on the backend service, then redeploy.",
       missingVariables: missing,

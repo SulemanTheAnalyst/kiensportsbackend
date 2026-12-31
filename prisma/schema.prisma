@@ -175,7 +175,7 @@ model ProductImage {
   colorName    String?
   sortOrder    Int     @default(0)
   mediaType    String  @default("IMAGE") // IMAGE | VIDEO
-  publicId     String? // Cloudinary public ID or R2 object key (hosted assets only)
+  publicId     String? // R2 object key (hosted assets only)
   resourceType String? // "image" | "video" (hosted media resource type)
   format       String? // e.g. jpg, png, webp, mp4, webm
 

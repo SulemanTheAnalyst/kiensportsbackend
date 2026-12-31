@@ -1,94 +1,76 @@
-# Product media storage: Cloudinary → R2
+# Cloudflare R2 product media
 
-New uploads support either provider without changing the API or database schema.
-Existing HTTPS image/video URLs continue to render as stored. R2 is object
-storage, not an image transformation or video transcoding service; upload
-web-ready media (JPEG/PNG/WebP, preferably MP4/H.264 or WebM for video). Keep the
-existing 5 MB image / 100 MB video limits. MOV files are stored as QuickTime
-but playback support varies by browser.
+R2 is the only upload and object deletion provider. Existing database
+media columns are unchanged: the URL points to the public media domain
+and publicId stores the R2 object key. No legacy media files are copied.
 
-## 1. Configure without switching live uploads
+## Configure R2
 
-Set the environment variables on the backend (not in Vite or GitHub):
+Set these variables on the backend hosting service, never in Vite or Git:
 
 | Variable | Value |
 |---|---|
-| MEDIA_STORAGE_PROVIDER | cloudinary (default), then r2 at cutover |
-| MEDIA_STORAGE_DELETE_ENABLED | false throughout migration |
 | R2_ACCOUNT_ID | Cloudflare account ID |
 | R2_BUCKET | R2 bucket name |
-| R2_ACCESS_KEY_ID | bucket-scoped R2 S3 access key ID |
-| R2_SECRET_ACCESS_KEY | matching R2 secret key |
+| R2_ACCESS_KEY_ID | Bucket-scoped R2 S3 access key ID |
+| R2_SECRET_ACCESS_KEY | Matching R2 secret key |
 | R2_PUBLIC_BASE_URL | HTTPS custom media origin, e.g. https://media.example.com |
 
-Use an R2 Object Read & Write API token scoped to this bucket. The SDK uses
-the account S3 endpoint, region auto, and path-style addressing. A custom
-domain connected to the bucket serves the public objects; do not use the
-private S3 endpoint as the public origin. Keep the Cloudinary credentials
-and assets in place. The health endpoint and admin system health only
-check configuration; they do not verify connectivity.
+Use a bucket-scoped Object Read & Write token. The SDK uses the account S3
+endpoint, region auto and path-style addressing. The custom domain serves
+public images and videos. Remove all CLOUDINARY_* variables from the hosted
+environment after deploying this release. No provider-switch variable or
+Cloudinary credentials are needed. Health and admin system health report
+configuration, not live connectivity.
 
-## 2. Smoke-test on staging
+## Cutover smoke test
 
-Set MEDIA_STORAGE_PROVIDER=r2 and restart the staging backend. Log in as
-admin; upload one JPEG/PNG and one MP4/WebM, add to a product, save, reopen
-the edit page, and verify the product gallery and video playback. Verify
-the public HTTPS URLs return the correct MIME types, and MP4 seeking works.
-The browser loads media directly; no R2 credentials or frontend environment
-variables are necessary.
+Deploy the R2-only release with its new environment variables. Log in as
+admin, upload a JPEG/PNG and a web-ready MP4/WebM, add them to a product,
+save, reopen the edit page and verify the public storefront gallery.
+Verify the HTTPS URLs, MIME types and video seeking. File limits are
+5 MB per image and 100 MB per video. R2 does not transcode; prefer
+browser-compatible MP4/H.264 or WebM (MOV playback varies). Product
+media removal retains the existing best-effort cleanup behavior for
+unreferenced, verified objects in our R2 bucket.
 
-## 3. Copy existing product media (optional separate cutover)
+## Discard old test-media references (no copy)
 
-Back up PostgreSQL first and retain Cloudinary. Run the script from the
-backend repository with the environment pointing to the intended database.
-Pause admin product-media editing during the copy. Dry-run only reads
-ProductImage rows and reports counts; it does not contact either provider.
+Back up PostgreSQL and pause admin media editing before cleanup. The
+one-time script removes only ProductImage records whose URLs match
+explicit hostnames. It does not download, upload, or delete remote
+objects, delete products/orders/customers/inventory, modify historical
+audit logs, or change unrelated URLs (e.g. seed images on other hosts).
 
-```sh
-npm run media:migrate-r2
-```
-
-Rows outside the configured Cloudinary cloud/direct public delivery path
-(including query-string URLs) are counted as other and left unchanged.
-Review them separately. The script copies the currently delivered bytes,
-not necessarily the original if the URL includes a Cloudinary transformation.
-Unsupported or oversized assets, mismatched media types, and inaccessible
-files are skipped; process them manually if necessary.
-
-For a pilot, supply a **new** manifest path outside the repository.
-This uploads, verifies the public R2 bytes, and updates matching rows.
+Dry-run against the intended database:
 
 ```sh
-npm run media:migrate-r2 -- --apply --limit=1 --manifest=/secure/path/r2-pilot.jsonl
+npm run media:clear-legacy -- --host=res.cloudinary.com
 ```
 
-After validating the pilot in the storefront, repeat without the limit:
+Review `matchingRows`, `affectedProducts` and
+`affectedProductsWithoutRemainingImage`. If the old account used a
+custom delivery domain or alternate hostname, add another `--host`
+argument only for the verified old hostname. The configured R2 host
+is explicitly protected. The script requires the exact matching count
+from the dry-run before applying. Replace N with that count and use a
+new secure manifest path outside the repository:
 
 ```sh
-npm run media:migrate-r2 -- --apply --manifest=/secure/path/r2-full.jsonl
+npm run media:clear-legacy -- --host=res.cloudinary.com --apply --expected-count=N --manifest=/secure/path/legacy-media-backup.json
 ```
 
-The migration groups identical URLs, writes content-addressed object keys,
-checks SHA-256 of the public response, and compare-and-swaps only matching
-rows. The JSONL manifest contains the before/after mapping, including
-original media metadata and updated row IDs. Keep it private. A rerun
-skips already migrated URLs. Review failed/conflicting rows and the final
-dry-run counts before considering the copy complete. The script does not
-rewrite source code/static assets or any other table.
+The manifest contains the full original rows (private; keep it secure).
+The database deletion is transactional and checks that each row is
+unchanged. No old assets are uploaded to R2. Products that no longer
+have a photo will use the storefront fallback until fresh media is
+uploaded via the admin panel. Re-run the dry-run and ensure zero
+matching rows, then check the live catalogue.
 
-## 4. Cut over and rollback
+## Retire the old account
 
-After testing, switch MEDIA_STORAGE_PROVIDER=r2 for new uploads and restart
-the backend. Existing Cloudinary and R2 URLs can coexist. Leave
-MEDIA_STORAGE_DELETE_ENABLED=false until you have completed a retention and
-reference audit; deleting product/media rows still works, but physical
-objects are retained. This intentionally changes the previous automatic
-Cloudinary cleanup behavior to avoid accidental loss during migration.
-
-To roll back new uploads, set MEDIA_STORAGE_PROVIDER=cloudinary and restart.
-R2 URLs already saved remain usable while the R2 custom domain stays live.
-If restoring migrated references is necessary, use the backup/manifest to
-restore only rows still matching their migrated URL/metadata, preserving
-subsequent edits. Do not restore an entire older database over live orders.
-No Cloudinary objects are deleted by the migration. Remove old storage only
-after a separate retention review and validation.
+Confirm the R2-only release works, all intended old references are gone,
+and the Cloudinary credentials are removed from backend hosting and any
+CI secrets. Verify no other project uses the same account. Only then
+delete the old account in the Cloudinary dashboard. Historical audit
+records may mention old URLs, but are not used for product delivery.

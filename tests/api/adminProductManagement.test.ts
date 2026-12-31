@@ -18,7 +18,7 @@ import bcrypt from "bcryptjs";
 // - POST /admin/images: 401/403, 400 empty / bad type / oversized,
 //   503 when storage is unconfigured, 201 with an injected fake storage
 //
-// No real Cloudinary credentials are used: the storage module exposes a
+// No real R2 credentials are used: the storage module exposes a
 // test seam (__setStorageForTests) and CI injects a fake implementation.
 
 const run = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -452,9 +452,11 @@ run("admin product management workflow (integration)", () => {
 
   it("reports 503 STORAGE_NOT_CONFIGURED when storage env vars are unset", async () => {
     const names = [
-      "CLOUDINARY_CLOUD_NAME",
-      "CLOUDINARY_API_KEY",
-      "CLOUDINARY_API_SECRET",
+      "R2_ACCOUNT_ID",
+      "R2_BUCKET",
+      "R2_ACCESS_KEY_ID",
+      "R2_SECRET_ACCESS_KEY",
+      "R2_PUBLIC_BASE_URL",
     ] as const;
 
     const saved = Object.fromEntries(
@@ -499,12 +501,8 @@ run("admin product management workflow (integration)", () => {
       upload: async (buffer, _filename, mediaType) => {
         uploaded.push(buffer);
         return {
-          url:
-            "https://res.cloudinary.com/test/" +
-            (mediaType === "VIDEO" ? "video" : "image") +
-            "/upload/v1/kiensports/products/fake-" +
-            uploaded.length,
-          publicId: "kiensports/products/fake-" + uploaded.length,
+          url: "https://media.example.com/kiensports/products/fake-" + uploaded.length + ".png",
+          publicId: "kiensports/products/fake-" + uploaded.length + ".png",
           resourceType: mediaType === "VIDEO" ? "video" : "image",
           format: "png",
         };
@@ -522,7 +520,7 @@ run("admin product management workflow (integration)", () => {
         .send(png);
       expect(res.status).toBe(201);
       expect(String(res.body.data.url)).toContain(
-        "https://res.cloudinary.com/test/",
+        "https://media.example.com/kiensports/products/",
       );
       expect(uploaded.length).toBe(1);
       expect(uploaded[0].length).toBe(png.length); // full bytes reached storage

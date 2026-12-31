@@ -4,7 +4,7 @@ import type { Express } from "express";
 
 // Integration test: requires a running Postgres (docker compose up -d db)
 // and a migrated database (npx prisma db push). Skips automatically when
-// DATABASE_URL is not configured. No real payment provider or Cloudinary
+// DATABASE_URL is not configured. No real payment provider or R2
 // credentials are involved: the CI provider is the sandbox mock gateway.
 //
 // Regression coverage for the checkout bug-fix batch:

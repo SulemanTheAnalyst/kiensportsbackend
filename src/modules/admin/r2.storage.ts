@@ -1,7 +1,6 @@
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import crypto from "crypto";
-import type { DetectedMedia, StoredMedia, StorageImpl } from "./image.storage";
-import { detectMediaType } from "./image.storage";
+import type { DetectedMedia, StoredMedia } from "./image.storage";
 
 const REQUIRED = [
   "R2_ACCOUNT_ID", "R2_BUCKET", "R2_ACCESS_KEY_ID",
@@ -9,7 +8,7 @@ const REQUIRED = [
 ] as const;
 const value = (name: string) => process.env[name]?.trim() || "";
 const PREFIX = "kiensports/products/";
-const KEY_PATTERN = /^kiensports\/products\/(?:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[a-f0-9]{64})\.(?:jpeg|png|webp|mp4|webm|mov)$/;
+const KEY_PATTERN = /^kiensports\/products\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(?:jpeg|png|webp|mp4|webm|mov)$/;
 
 export function r2PublicBase(): string | null {
   try {
@@ -72,13 +71,10 @@ export function parseR2Url(raw: string): { publicId: string; resourceType: "imag
   }
 }
 
-/**
- * Immutable object keys. Migration supplies a SHA-256 of the actual bytes so
- * reruns copy to the same key; regular uploads use a random UUID.
- */
-export async function putR2Media(buffer: Buffer, detected: DetectedMedia, deterministic = false): Promise<StoredMedia> {
+/** Immutable unique object keys; uploads never overwrite an existing asset. */
+export async function putR2Media(buffer: Buffer, detected: DetectedMedia): Promise<StoredMedia> {
   const { format, contentType } = mediaFormat(buffer, detected);
-  const id = deterministic ? crypto.createHash("sha256").update(buffer).digest("hex") : crypto.randomUUID();
+  const id = crypto.randomUUID();
   const key = `${PREFIX}${id}.${format}`;
   const s3 = client();
   try {
@@ -100,25 +96,17 @@ export async function putR2Media(buffer: Buffer, detected: DetectedMedia, determ
   }
 }
 
-export const r2Impl: StorageImpl = {
-  configured: () => missingR2Vars().length === 0,
-  async upload(buffer, _filename, mediaType) {
-    const detected = detectMediaType(buffer);
-    if (!detected || detected.mediaType !== mediaType) throw new Error("Unsupported media");
-    return putR2Media(buffer, detected);
-  },
-  async destroy(ref) {
-    if (!KEY_PATTERN.test(ref.publicId)) return;
-    const expectedType = /\.(mp4|webm|mov)$/.test(ref.publicId) ? "video" : "image";
-    if (ref.resourceType !== expectedType) return;
-    const s3 = client();
-    try {
-      await s3.send(new DeleteObjectCommand({
-        Bucket: value("R2_BUCKET"),
-        Key: ref.publicId,
-      }), { abortSignal: AbortSignal.timeout(30_000) });
-    } finally {
-      s3.destroy();
-    }
-  },
-};
+export async function deleteR2Media(ref: { publicId: string; resourceType: string }): Promise<void> {
+  if (!KEY_PATTERN.test(ref.publicId)) return;
+  const expectedType = /\.(mp4|webm|mov)$/.test(ref.publicId) ? "video" : "image";
+  if (ref.resourceType !== expectedType) return;
+  const s3 = client();
+  try {
+    await s3.send(new DeleteObjectCommand({
+      Bucket: value("R2_BUCKET"),
+      Key: ref.publicId,
+    }), { abortSignal: AbortSignal.timeout(30_000) });
+  } finally {
+    s3.destroy();
+  }
+}

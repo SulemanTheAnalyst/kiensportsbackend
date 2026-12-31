@@ -67,7 +67,7 @@ to "optimize"):
   (`-pooler` host) for `DATABASE_URL` on Render (recommended by Neon for
   serverless-style workloads) - a dashboard/env change, not a code change.
 - **Image weight**: the header logo PNG (`kien-full-white.png`) is ~105 KB
-  and product media come from external URLs (Cloudinary or similar).
+  and product media come from public media URLs (Cloudflare R2).
   Consider generating smaller variants (WebP, 2x/1x) for the logo and hero
   imagery. No image was altered in this change (binary assets cannot be
   regenerated reliably in this environment without risking brand

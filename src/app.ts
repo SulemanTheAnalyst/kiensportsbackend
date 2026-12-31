@@ -44,7 +44,7 @@ import { couponRouter } from "./modules/coupon/coupon.routes";
 import { adminReportsRouter } from "./modules/admin/admin.reports.routes";
 import { adminCatalogRouter } from "./modules/admin/admin.catalog.routes";
 import { adminImagesRouter } from "./modules/admin/admin.images.routes";
-import { imageStorageConfigured, storageProvider } from "./modules/admin/image.storage";
+import { imageStorageConfigured } from "./modules/admin/image.storage";
 import { resendInboundRouter } from "./modules/email/inbound.routes";
 import { emailStatus } from "./modules/email/email.config";
 import { cronRouter } from "./modules/cron/cron.routes";
@@ -93,7 +93,7 @@ export const createApp = (): Express => {
       data: {
         status: "ok",
         email: { sendingConfigured: emailStatus().sendingConfigured },
-        storage: { configured: imageStorageConfigured(), provider: storageProvider() },
+        storage: { configured: imageStorageConfigured(), provider: "r2" },
       },
     }),
   );
