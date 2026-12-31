@@ -46,18 +46,14 @@ const readAddress = (value: Prisma.JsonValue): ShippingAddress => {
   };
 };
 
-const wholeRupees = (paise: number, label: string): number => {
-  if (!Number.isSafeInteger(paise) || paise < 0 || paise % 100 !== 0) {
-    throw badRequest(
-      `${label} must resolve to a whole rupee amount before it can be sent to Shiprocket.`,
-    );
-  }
+const rupees = (paise: number, label: string): number => {
+  if (!Number.isSafeInteger(paise) || paise < 0) throw badRequest(`${label} must be non-negative integer paise.`);
   return paise / 100;
 };
 
 /**
- * Creates only prepaid Shiprocket orders. COD is intentionally blocked until
- * partial-COD collection amount semantics are confirmed with Shiprocket.
+ * Creates paid Shiprocket orders. Partial COD is opt-in and must be verified
+ * in the merchant account before enabling the flag.
  *
  * The local IN_PROGRESS reservation is committed before the network call.
  * Any uncertain result is marked UNKNOWN and must be reconciled manually;
@@ -88,19 +84,16 @@ export const createPrepaidShiprocketOrder = async (
       include: { items: true, payments: true, shipments: true },
     });
 
-    if (order.paymentMode !== "PREPAID") {
-      throw badRequest(
-        "Shiprocket creation is currently enabled only for prepaid orders. COD remains blocked until partial-COD collection is verified.",
-      );
+    const isCod = order.paymentMode === "COD";
+    if (isCod && (env.SHIPROCKET_PARTIAL_COD_ENABLED !== "true" || env.COD_ALLOW_DISPATCH_UNPAID !== "true")) {
+      throw badRequest("Partial COD is disabled until the remaining collectible amount has been verified in Shiprocket.");
     }
-    if (!["CONFIRMED", "PROCESSING"].includes(order.status) || order.paymentStatus !== "PAID") {
-      throw badRequest("Shiprocket creation requires a CONFIRMED or PROCESSING, fully paid order.");
+    if (!["CONFIRMED", "PROCESSING"].includes(order.status) || order.paymentStatus !== (isCod ? "COD_PENDING" : "PAID")) {
+      throw badRequest("Shiprocket requires a confirmed/processing order with verified payment or COD deposit.");
     }
-    const verifiedPayment = order.payments.some(
-      (p) => p.purpose === "ORDER_PAYMENT" && p.status === "CAPTURED" && p.webhookVerifiedAt !== null,
-    );
-    if (!verifiedPayment) {
-      throw badRequest("A verified captured prepaid payment is required before Shiprocket creation.");
+    const captured = order.payments.filter((p) => p.purpose === (isCod ? "COD_DEPOSIT" : "ORDER_PAYMENT") && p.status === "CAPTURED" && p.webhookVerifiedAt !== null);
+    if (captured.length !== 1 || captured[0].amountPaise !== (isCod ? order.codDepositPaise : order.totalPaise)) {
+      throw badRequest("The captured payment does not reconcile with the order.");
     }
     if (!order.items.length) throw badRequest("Cannot create a shipment for an order with no items.");
 
@@ -141,29 +134,28 @@ export const createPrepaidShiprocketOrder = async (
       throw badRequest("Order item totals do not reconcile with the saved order totals. Manual review is required.");
     }
 
+    // Shiprocket supports decimal rupees and an order-level total_discount;
+    // do not round per-unit net prices, which can lose paise on multi-unit lines.
     const orderItems = order.items.map((item) => {
-      const discountPaise = item.discountPaise ?? 0;
-      const netLinePaise = item.lineTotalPaise - discountPaise;
-      if (netLinePaise < 0 || netLinePaise % item.quantity !== 0) {
-        throw badRequest(`Discount allocation for SKU ${item.sku} cannot be represented safely in Shiprocket.`);
+      if (item.quantity <= 0 || item.lineTotalPaise !== item.unitPricePaise * item.quantity ||
+          (item.discountPaise ?? 0) < 0 || (item.discountPaise ?? 0) > item.lineTotalPaise) {
+        throw badRequest(`Invalid saved item amounts for ${item.sku}.`);
       }
-      const netUnitPaise = netLinePaise / item.quantity;
-      return {
-        name: item.productName,
-        sku: item.sku,
-        units: item.quantity,
-        selling_price: wholeRupees(netUnitPaise, `Selling price for SKU ${item.sku}`),
-      };
+      return { name: item.productName, sku: item.sku, units: item.quantity, selling_price: rupees(item.unitPricePaise, "Unit price") };
     });
 
     const netMerchandisePaise = order.subtotalPaise - order.discountPaise;
-    const subTotal = wholeRupees(netMerchandisePaise, "Discounted merchandise subtotal");
-    const shippingCharges = wholeRupees(order.shippingPaise, "Shipping charge");
-    const expectedTotalPaise = netMerchandisePaise + order.shippingPaise + order.taxPaise;
-    if (expectedTotalPaise !== order.totalPaise) {
-      throw badRequest("Order total does not reconcile with merchandise, discount, shipping and tax. Manual review is required.");
+    const subTotal = rupees(netMerchandisePaise, "Discounted merchandise subtotal");
+    const shippingCharges = rupees(order.shippingPaise, "Shipping charge");
+    // Prices are tax-inclusive. A separately charged tax would need its own mapping.
+    const expectedTotalPaise = netMerchandisePaise + order.shippingPaise + (isCod ? order.codChargePaise : 0);
+    if (order.taxPaise !== 0 || expectedTotalPaise !== order.totalPaise) {
+      throw badRequest("Order total does not reconcile with merchandise, discount and shipping. Manual review is required.");
     }
-    wholeRupees(order.taxPaise, "Tax amount");
+    if (isCod && (order.codDepositPaise <= 0 || order.codDepositPaise >= netMerchandisePaise ||
+        order.codBalancePaise <= 0 || order.codBalancePaise !== order.totalPaise - order.codDepositPaise)) {
+      throw badRequest("Partial COD amount cannot be represented safely in Shiprocket. Review this order manually.");
+    }
 
     const reference = shipment.shiprocketReference ?? `KIEN-${order.orderNumber}`;
     if (reference.length > 50) throw badRequest("Generated Shiprocket order reference exceeds 50 characters.");
@@ -183,7 +175,7 @@ export const createPrepaidShiprocketOrder = async (
         action: "SHIPROCKET_ORDER_CREATE_STARTED",
         entity: "Shipment",
         entityId: shipment.id,
-        diff: { orderNumber: order.orderNumber, reference, paymentMode: "PREPAID" },
+        diff: { orderNumber: order.orderNumber, reference, paymentMode: order.paymentMode },
         ip: ip ?? null,
       },
     });
@@ -214,8 +206,10 @@ export const createPrepaidShiprocketOrder = async (
       shipping_phone: Number(address.phone),
       shipping_is_billing: true,
       order_items: orderItems,
-      payment_method: "Prepaid",
+      payment_method: isCod ? "COD" : "Prepaid",
       sub_total: subTotal,
+      total_discount: rupees(order.discountPaise, "Discount"),
+      ...(isCod ? { partial_cod_collected: rupees(order.codDepositPaise, "COD deposit"), seller_cod_charge: rupees(order.codChargePaise, "COD charge") } : {}),
       shipping_charges: shippingCharges,
       length: shipment.lengthCm!.toNumber(),
       breadth: shipment.widthCm!.toNumber(),

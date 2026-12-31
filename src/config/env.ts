@@ -54,6 +54,10 @@ const envSchema = z.object({
   WHATSAPP_RECIPIENT: z.string().optional().default(""),
   // ---- Shiprocket API ----
   SHIPROCKET_ENABLED: z.enum(["true", "false"]).default("false"),
+  // Enable only after confirming the exact remaining cash collectible in the live Shiprocket account.
+  SHIPROCKET_PARTIAL_COD_ENABLED: z.enum(["true", "false"]).default("false"),
+  SHIPROCKET_CHECKOUT_SERVICEABILITY_ENABLED: z.enum(["true", "false"]).default("false"),
+  SHIPROCKET_CHECKOUT_PACKAGING_GRAMS: z.coerce.number().int().min(0).max(10000).default(100),
   SHIPROCKET_EMAIL: z.string().optional().default(""),
   SHIPROCKET_PASSWORD: z.string().optional().default(""),
   SHIPROCKET_PICKUP_LOCATION: z.string().optional().default(""),

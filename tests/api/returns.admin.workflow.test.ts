@@ -69,6 +69,7 @@ run("Admin returns workflow (integration)", () => {
         userId,
         email: `return-${stamp}@example.com`,
         status: "DELIVERED",
+        statusEvents: { create: { fromStatus: "SHIPPED", toStatus: "DELIVERED" } },
         paymentStatus: "PAID",
         paymentMode: "PREPAID",
         subtotalPaise: 10000,

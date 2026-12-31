@@ -213,6 +213,9 @@ export interface ShiprocketCreateOrderPayload {
   }>;
   payment_method: "Prepaid" | "COD";
   sub_total: number;
+  total_discount?: number;
+  partial_cod_collected?: number;
+  seller_cod_charge?: number;
   shipping_charges: number;
   length: number;
   breadth: number;
@@ -250,8 +253,8 @@ export const createShiprocketOrder = async (
 
   if (
     !result ||
-    result.order_id == null ||
-    result.shipment_id == null ||
+    !Number.isSafeInteger(Number(result.order_id)) || Number(result.order_id) <= 0 ||
+    !Number.isSafeInteger(Number(result.shipment_id)) || Number(result.shipment_id) <= 0 ||
     (result.status != null && String(result.status) === "0")
   ) {
     throw new Error(

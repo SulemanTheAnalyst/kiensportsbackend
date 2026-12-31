@@ -34,6 +34,7 @@ import {
   redeemCouponInTx,
   releaseCouponRedemptionInTx,
 } from "../coupon/coupon.service";
+import { checkCheckoutServiceability } from "../shipping/checkout.serviceability";
 import { canTransitionOrderStatus } from "./order.transitions";
 
 const orderInclude = {
@@ -74,6 +75,8 @@ export const createOrder = async (
     throw new ApiError(400, "CART_EMPTY", "Your bag is empty");
 
   await validateCartForCheckout(cart);
+  const availability = await checkCheckoutServiceability(cart, input.address.pincode, input.paymentMode === "COD");
+  if (availability.checked && !availability.serviceable) throw badRequest("Delivery is not available for this PIN code and payment method.");
 
   const email = input.email.toLowerCase();
   // Shipping rule + COD bounds are read BEFORE the transaction (no long-held
@@ -94,6 +97,8 @@ export const createOrder = async (
 
   const created = await prisma.$transaction(
     async (tx) => {
+      const activeCart = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "Cart" WHERE id = ${cart.id} FOR UPDATE`;
+      if (activeCart[0]?.status !== "ACTIVE") throw new ApiError(409, "CART_CONVERTED", "Your bag has already been checked out.");
       // Lock inventory rows to prevent overselling under concurrency.
       const variantIds = cart.items.map((i) => i.variantId);
       const locked = await tx.$queryRaw<
@@ -262,6 +267,9 @@ export const createOrder = async (
           codChargePaise,
       );
 
+      if (!isCod && orderTotalPaise < 100) {
+        throw badRequest("Online checkout requires at least ₹1 payable. Please adjust your coupon or bag.");
+      }
       if (isCod && orderTotalPaise < codDepositPaise) {
         throw badRequest(
           "COD orders must have a minimum payable total of ₹200.",
@@ -418,6 +426,7 @@ export const serializeOrder = (
     placedAt: order.placedAt,
     createdAt: order.createdAt,
     items: order.items.map((i) => ({
+      id: i.id,
       name: i.productName,
       slug: i.productSlug,
       sku: i.sku,
@@ -466,7 +475,7 @@ export const getOrderForCustomer = async (
   if (order.userId && userId && order.userId !== userId) {
     throw forbidden(); // IDOR guard
   }
-  if (order.userId && userId !== order.userId) {
+  if (!order.userId || userId !== order.userId) {
     throw notFound("Order not found"); // do not reveal existence
   }
   return serializeOrder(order, withEvents);

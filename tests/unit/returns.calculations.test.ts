@@ -72,6 +72,13 @@ describe("return quantity reservations", () => {
     expect(pieces.reduce((sum, value) => sum + value, 0)).toBe(10001);
   });
 
+  it("does not over-refund when an earlier reservation was rejected", () => {
+    expect(calculateReturnRefundPaise({
+      lineTotalPaise: 100, orderedQuantity: 3, previouslyReservedQuantity: 2,
+      requestedQuantity: 1, previouslyReservedRefundPaise: 67,
+    })).toBe(33);
+  });
+
   it("rejects a request that exceeds the remaining quantity", () => {
     expect(() =>
       calculateReturnRefundPaise({

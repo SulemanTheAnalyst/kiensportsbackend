@@ -81,6 +81,7 @@ run("Customer returns API (integration)", () => {
         userId,
         email: "return-customer-" + stamp + "@example.com",
         status: "DELIVERED",
+        statusEvents: { create: { fromStatus: "SHIPPED", toStatus: "DELIVERED" } },
         paymentStatus: "PAID",
         paymentMode: "PREPAID",
         subtotalPaise: 30000,
@@ -183,6 +184,18 @@ run("Customer returns API (integration)", () => {
         0,
       ),
     ).toBe(27000);
+  });
+
+  it("rejects a return outside the configured delivery window", async () => {
+    const customer = await createCustomer();
+    const order = await createDeliveredOrder(customer.userId);
+    await prisma.orderStatusEvent.updateMany({
+      where: { order: { orderNumber: order.orderNumber }, toStatus: "DELIVERED" },
+      data: { createdAt: new Date(Date.now() - 366 * 86400000) },
+    });
+    const response = await submitReturn(customer.token, order.orderNumber, order.orderItemId, 1);
+    expect(response.status).toBe(400);
+    expect(response.body.error.message).toContain("return window");
   });
 
   it("serializes simultaneous return requests so the same units cannot be reserved twice", async () => {

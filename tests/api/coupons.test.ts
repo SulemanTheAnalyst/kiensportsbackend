@@ -404,9 +404,9 @@ run("Coupons (integration)", () => {
     // threshold, so shipping stays 99 rupees.
     expect(v.body.data.coupon.code).toBe(c.body.data.code);
     expect(v.body.data.subtotal).toBe(1999);
-    expect(v.body.data.discount).toBe(199); // 19990 paise, displayed in whole rupees
+    expect(v.body.data.discount).toBe(199.9); // exact 19990 paise
     expect(v.body.data.shipping).toBe(0);
-    expect(v.body.data.total).toBe(1799);
+    expect(v.body.data.total).toBe(1799.1);
   });
 
   it("caps percentage discounts at the configured maximum", async () => {
@@ -988,13 +988,13 @@ run("Coupons (integration)", () => {
       .set("Authorization", "Bearer " + token);
     expect(usage.status).toBe(200);
     expect(usage.body.data.length).toBeGreaterThanOrEqual(1);
-    // Usage rows are addressed by order number and expose whole-rupee amounts.
+    // Usage rows are addressed by order number and expose exact rupee amounts.
     const entry = usage.body.data.find(
       (u: { orderNumber: string }) => u.orderNumber === order.orderNumber,
     );
     expect(entry).toBeDefined();
     expect(entry.status).toBe("REDEEMED");
-    expect(entry.discountRupees).toBe(199); // 19990 paise in whole-rupee display
+    expect(entry.discountRupees).toBe(199.9); // exact 19990 paise
     expect(entry.releasedAt).toBeNull();
 
     const report = await request(app)

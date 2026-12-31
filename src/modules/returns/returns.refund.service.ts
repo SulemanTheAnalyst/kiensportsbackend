@@ -140,7 +140,7 @@ export const prepareReturnRefund = async (
     if (!request) throw notFound("Return request not found");
 
     if (request.status === "REFUND_PENDING" || request.status === "COMPLETED") {
-      if (!request.paymentRefund && !request.manualRefund) {
+      if (!request.paymentRefund && !request.manualRefund && request.refundAmountPaise !== 0) {
         throw badRequest(
           "Return is marked for refund but has no refund records",
         );
@@ -153,8 +153,9 @@ export const prepareReturnRefund = async (
     }
 
     assertPaise(request.refundAmountPaise, "Return refund amount");
-    if (request.refundAmountPaise <= 0) {
-      throw badRequest("Return refund amount must be greater than zero");
+    if (request.refundAmountPaise === 0) {
+      const completed = await tx.returnRequest.update({ where: { id: request.id }, data: { status: "COMPLETED" }, include: { paymentRefund: true, manualRefund: true } });
+      return getPlanResult(completed);
     }
 
     const order = request.order;
@@ -349,6 +350,12 @@ export const prepareReturnRefund = async (
       gatewayRefund: paymentRefund,
       manualRefund,
     };
+  }).then(async (result) => {
+    if (result.status === "COMPLETED" && result.totalRefundPaise === 0) {
+      const row = await prisma.returnRequest.findUniqueOrThrow({ where: { id: returnRequestId }, select: { orderId: true } });
+      await markOrderReturnedIfFullyReturned(row.orderId);
+    }
+    return result;
   });
 };
 

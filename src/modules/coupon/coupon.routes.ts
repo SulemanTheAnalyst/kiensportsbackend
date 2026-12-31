@@ -73,7 +73,7 @@ couponRouter.get("/", async (req, res) => {
 couponRouter.post(
   "/validate",
   apiLimiter(10 * 60_000, 30),
-  validate({ body: z.object({ code: z.string().min(2).max(40) }) }),
+  validate({ body: z.object({ code: z.string().min(2).max(40), email: z.string().email().max(254).optional() }) }),
   async (req, res) => {
     const coupon = await findCouponByCode(req.body.code);
     if (!coupon) throw badRequest("That coupon code does not exist.");
@@ -111,7 +111,7 @@ couponRouter.post(
       if (user) {
         const ineligible = await checkCustomerEligibility(prisma, coupon, {
           userId: user.id,
-          email: user.email,
+          email: (req.body.email ?? user.email).toLowerCase(),
         });
         if (ineligible) throw evaluationToApiError(ineligible);
       }

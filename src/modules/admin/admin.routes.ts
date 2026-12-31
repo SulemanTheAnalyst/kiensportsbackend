@@ -778,6 +778,7 @@ adminRouter.post(
         include: {
           items: true,
           payments: true,
+          shipments: true,
         },
       });
 
@@ -793,6 +794,10 @@ adminRouter.post(
         throw badRequest(
           `Invalid order status transition: ${fresh.status} -> ${to}`,
         );
+      }
+
+      if (fresh.shipments.some(s => s.provider === "SHIPROCKET" && s.shiprocketCreateStatus !== "NOT_STARTED") && ["CANCELLED", "SHIPPED", "DELIVERED"].includes(to)) {
+        throw badRequest("This order is managed by Shiprocket. Reconcile the provider shipment before cancellation, and use carrier tracking for dispatch/delivery.");
       }
 
       if (to === "CANCELLED" && fresh.paymentStatus === "PAID") {

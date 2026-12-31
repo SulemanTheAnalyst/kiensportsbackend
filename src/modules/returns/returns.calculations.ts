@@ -59,6 +59,7 @@ export function calculateReturnRefundPaise(args: {
   orderedQuantity: number;
   previouslyReservedQuantity: number;
   requestedQuantity: number;
+  previouslyReservedRefundPaise?: number;
 }): number {
   const {
     lineTotalPaise,
@@ -100,7 +101,11 @@ export function calculateReturnRefundPaise(args: {
     (BigInt(refundableLinePaise) *
       BigInt(previouslyReservedQuantity + requestedQuantity)) /
     BigInt(orderedQuantity);
-  const refund = Number(after - before);
+  // Rejected earlier requests can leave a rounding gap in the surviving
+  // allocations. Subtract the actual reserved amount to avoid over-refunding.
+  const previous = args.previouslyReservedRefundPaise ?? Number(before);
+  assertSafeNonNegativeInteger(previous, "Previously reserved refund");
+  const refund = Math.max(0, Number(after) - previous);
 
   if (!Number.isSafeInteger(refund) || refund < 0) {
     throw new Error("Calculated refund is outside the safe integer range");

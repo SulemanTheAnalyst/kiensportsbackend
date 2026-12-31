@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma";
+import { getSettings } from "../settings/settings.service";
 import { badRequest, notFound } from "../../lib/errors";
 import { validate } from "../../middleware/validate";
 import { requireAuth, requireRole } from "../../middleware/auth";
@@ -8,6 +9,7 @@ import { notifyRefundCompleted } from "../email/order.emails";
 import {
   calculateReturnRefundPaise,
   getReservedReturnQuantity,
+  QUANTITY_RESERVING_RETURN_STATUSES,
 } from "./returns.calculations";
 import {
   attachProviderRefundIdForReconciliation,
@@ -59,6 +61,7 @@ returnsRouter.post(
   async (req, res) => {
     const { orderNumber, orderItemId, reason, quantity } = req.body;
     const userId = req.user!.sub;
+    const { shippingReturns } = await getSettings();
 
     const created = await prisma.$transaction(async (tx) => {
       const orderRows = await tx.$queryRaw<Array<{ id: string }>>`
@@ -73,7 +76,10 @@ returnsRouter.post(
         include: {
           items: true,
           returnRequests: {
-            select: { orderItemId: true, quantity: true, status: true },
+            select: { orderItemId: true, quantity: true, status: true, refundAmountPaise: true },
+          },
+          shipments: { select: { deliveredAt: true } },
+          statusEvents: { where: { toStatus: "DELIVERED" }, select: { createdAt: true }, orderBy: { createdAt: "desc" }, take: 1
           },
         },
       });
@@ -83,6 +89,14 @@ returnsRouter.post(
         throw badRequest("Returns can only be requested after delivery");
       }
 
+      const deliveredAt = Math.max(0, ...order.shipments.map((s) => s.deliveredAt?.getTime() ?? 0), ...order.statusEvents.map((event) => event.createdAt.getTime()));
+      if (!deliveredAt || deliveredAt > Date.now()) throw badRequest("Delivery date is unavailable. Contact customer support.");
+      if (Date.now() - deliveredAt > shippingReturns.returnWindowDays * 86400000) {
+        throw badRequest(`The ${shippingReturns.returnWindowDays}-day return window has ended. Contact support for assistance.`);
+      }
+      if (order.discountPaise > 0 && order.items.some((i) => i.discountPaise === null)) {
+        throw badRequest("This older order requires manual refund calculation. Contact customer support.");
+      }
       const item = order.items.find(
         (candidate) => candidate.id === orderItemId,
       );
@@ -100,6 +114,7 @@ returnsRouter.post(
           orderedQuantity: item.quantity,
           previouslyReservedQuantity: getReservedReturnQuantity(itemRequests),
           requestedQuantity: quantity,
+          previouslyReservedRefundPaise: itemRequests.filter((r) => QUANTITY_RESERVING_RETURN_STATUSES.some((s) => s === r.status)).reduce((sum, r) => sum + r.refundAmountPaise, 0),
         });
       } catch (error) {
         if (error instanceof Error) throw badRequest(error.message);

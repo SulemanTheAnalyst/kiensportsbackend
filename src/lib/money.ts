@@ -1,5 +1,5 @@
-// All internal money is INTEGER PAISE. The public API speaks INTEGER RUPEES
-// to remain drop-in compatible with the existing KIEN frontend (price: 4999).
+// All internal money is INTEGER PAISE. Public API amounts in rupees preserve
+// both decimal places; catalog input remains whole rupees.
 
 export const rupeesToPaise = (rupees: number): number => {
   if (!Number.isInteger(rupees)) {
@@ -8,7 +8,7 @@ export const rupeesToPaise = (rupees: number): number => {
   return rupees * 100;
 };
 
-export const paiseToRupees = (paise: number): number => Math.trunc(paise / 100);
+export const paiseToRupees = (paise: number): number => paise / 100;
 
 // ---- Shipping ----
 // KIEN launch policy: free shipping on every order.
