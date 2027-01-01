@@ -347,7 +347,7 @@ export const checkCustomerEligibility = async (
         releasedAt: null,
         OR: [
           ...(customer.userId ? [{ userId: customer.userId }] : []),
-          { email: customer.email },
+          ...(customer.email ? [{ email: customer.email }] : []),
         ],
       },
     });
@@ -361,7 +361,7 @@ export const checkCustomerEligibility = async (
         paymentStatus: { in: ["PAID", "COD_PENDING", "PARTIALLY_REFUNDED", "REFUNDED"] },
         OR: [
           ...(customer.userId ? [{ userId: customer.userId }] : []),
-          { email: customer.email },
+          ...(customer.email ? [{ email: customer.email }] : []),
         ],
       },
     });

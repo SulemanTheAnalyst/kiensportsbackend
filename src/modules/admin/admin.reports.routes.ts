@@ -236,6 +236,8 @@ adminReportsRouter.get("/customers", async (req, res) => {
     ? {
         OR: [
           { email: { contains: search, mode: "insensitive" } },
+          { phone: { contains: search } },
+          { verifiedPhone: { contains: search } },
           { firstName: { contains: search, mode: "insensitive" } },
           { lastName: { contains: search, mode: "insensitive" } },
         ],

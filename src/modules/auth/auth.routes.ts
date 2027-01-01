@@ -5,6 +5,9 @@ import { env, isProd } from "../../config/env";
 import { validate } from "../../middleware/validate";
 import { apiLimiter } from "../../middleware/errorHandler";
 import * as authService from "./auth.service";
+import { otpEnabled } from "../otp/otp.service";
+import { ApiError } from "../../lib/errors";
+import { mountOtpAuth } from "./otp.routes";
 import { sendEmailBackground } from "../email/email.service";
 import { passwordResetEmail } from "../email/email.templates";
 
@@ -42,6 +45,7 @@ authRouter.post(
     }),
   }),
   async (req, res) => {
+    if (otpEnabled()) throw new ApiError(403, "OTP_REQUIRED", "Verify your email or mobile number to create an account.");
     const user = await authService.register(req.body);
     const roles = await prisma.userRole
       .findMany({ where: { userId: user.id }, include: { role: true } })
@@ -63,6 +67,7 @@ authRouter.post(
     const roles = await prisma.userRole
       .findMany({ where: { userId: user.id }, include: { role: true } })
       .then((urs) => urs.map((ur) => ur.role.name));
+    if (otpEnabled() && !roles.includes("ADMIN")) throw new ApiError(403, "OTP_REQUIRED", "Verify your email to sign in.");
     const tokens = await authService.issueTokens(user.id, roles);
     readRefreshCookie(res, tokens.refreshToken);
     res.json({
@@ -143,7 +148,8 @@ authRouter.post(
 export const publicUser = (
   user: {
     id: string;
-    email: string;
+    email: string | null;
+    verifiedPhone: string | null;
     firstName: string;
     lastName: string;
     phone: string | null;
@@ -156,6 +162,10 @@ export const publicUser = (
   firstName: user.firstName,
   lastName: user.lastName,
   phone: user.phone,
+  verifiedPhone: user.verifiedPhone,
   emailVerified: !!user.emailVerifiedAt,
   roles,
 });
+
+// Share the existing refresh-cookie/session implementation with verified OTP flows.
+mountOtpAuth(authRouter, readRefreshCookie, publicUser);

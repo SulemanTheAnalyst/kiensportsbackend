@@ -20,12 +20,14 @@ enum RoleName {
 
 model User {
   id              String    @id @default(cuid())
-  email           String    @unique
+  email           String?   @unique
   passwordHash    String
   firstName       String
   lastName        String
   phone           String?
   emailVerifiedAt DateTime?
+  verifiedPhone   String?   @unique
+  phoneVerifiedAt DateTime?
   isActive        Boolean   @default(true)
   failedLogins    Int       @default(0)
   lockedUntil     DateTime?
@@ -68,6 +70,7 @@ model RefreshToken {
   expiresAt  DateTime
   revokedAt  DateTime?
   replacedBy String?
+  customerOtpOnly Boolean @default(false)
   createdAt  DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -782,4 +785,34 @@ model CodCollection {
 
   @@index([collectedAt])
   @@index([collectedBy])
+}
+
+
+// OTP challenges and scoped proofs. Codes are never stored in plaintext.
+model OtpChallenge {
+  id         String    @id
+  subject    String
+  purpose    String
+  context    String
+  codeHash   String
+  attempts   Int       @default(0)
+  sentAt     DateTime?
+  consumedAt DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+
+  @@index([subject, createdAt])
+  @@index([expiresAt])
+}
+
+model OtpGrant {
+  tokenHash  String    @id
+  purpose    String
+  subject    String
+  context    String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([expiresAt])
 }

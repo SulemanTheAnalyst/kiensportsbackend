@@ -19,6 +19,13 @@ const envSchema = z.object({
   RAZORPAY_KEY_SECRET: z.string().optional().default(""),
   PAYMENT_WEBHOOK_SECRET: z.string().default("change-me"),
   FRONTEND_URL: z.string().default("http://localhost:5173"),
+  // ---- OTP authentication ----
+  AUTH_OTP_ENABLED: z.enum(["true", "false"]).default("false"),
+  MSG91_AUTH_KEY: z.string().optional().default(""),
+  MSG91_OTP_TEMPLATE_ID: z.string().optional().default(""),
+  OTP_HMAC_SECRET: z.string().optional().default("").refine(v => v.length === 0 || v.length >= 32, {
+    message: "OTP_HMAC_SECRET must be empty or at least 32 characters",
+  }),
   // ---- Email (Resend) ----
   // All optional: the app boots without email so local development and CI do
   // not require a Resend account. Production health exposes missing config.
