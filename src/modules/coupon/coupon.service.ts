@@ -358,7 +358,7 @@ export const checkCustomerEligibility = async (
   if (coupon.firstOrderOnly) {
     const priorOrders = await tx.order.count({
       where: {
-        paymentStatus: "PAID",
+        paymentStatus: { in: ["PAID", "COD_PENDING", "PARTIALLY_REFUNDED", "REFUNDED"] },
         OR: [
           ...(customer.userId ? [{ userId: customer.userId }] : []),
           { email: customer.email },

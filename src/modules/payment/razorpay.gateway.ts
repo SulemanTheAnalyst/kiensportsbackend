@@ -188,6 +188,9 @@ export class RazorpayGateway implements PaymentGateway {
     const result = (await response.json()) as {
       id?: string;
       status?: string;
+      payment_id?: string;
+      amount?: number;
+      currency?: string;
       error?: { description?: string; code?: string };
     };
 
@@ -199,6 +202,9 @@ export class RazorpayGateway implements PaymentGateway {
       );
     }
 
+    if (result.payment_id !== providerPaymentId || result.amount !== amountPaise || result.currency !== "INR") {
+      throw new Error("Razorpay refund response does not match the requested payment or amount; reconciliation required.");
+    }
     return {
       status: result.status ?? "PENDING",
       providerRefundId: result.id,
@@ -206,7 +212,7 @@ export class RazorpayGateway implements PaymentGateway {
   }
   async fetchRefund(
     providerRefundId: string,
-  ): Promise<{ status: string; providerRefundId: string }> {
+  ): Promise<{ status: string; providerRefundId: string; providerPaymentId: string; amountPaise: number; currency: string }> {
     if (!/^rfnd_[a-zA-Z0-9]+$/.test(providerRefundId)) {
       throw new Error("Invalid Razorpay refund ID");
     }
@@ -229,10 +235,13 @@ export class RazorpayGateway implements PaymentGateway {
     const result = (await response.json()) as {
       id?: string;
       status?: string;
+      payment_id?: string;
+      amount?: number;
+      currency?: string;
       error?: { description?: string };
     };
 
-    if (!response.ok || !result.id || !result.status) {
+    if (!response.ok || result.id !== providerRefundId || !result.status || !result.payment_id || !Number.isSafeInteger(result.amount) || result.amount! < 0 || result.currency !== "INR") {
       throw new Error(
         `Razorpay refund lookup failed (${response.status}): ${
           result.error?.description ?? "Invalid refund response"
@@ -243,6 +252,9 @@ export class RazorpayGateway implements PaymentGateway {
     return {
       status: result.status,
       providerRefundId: result.id,
+      providerPaymentId: result.payment_id!,
+      amountPaise: result.amount!,
+      currency: result.currency!,
     };
   }
 }

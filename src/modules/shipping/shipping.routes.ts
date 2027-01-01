@@ -2,6 +2,9 @@ import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma";
 import { notFound, conflict } from "../../lib/errors";
+import { apiLimiter } from "../../middleware/errorHandler";
+import { getOrCreateCart } from "../cart/cart.session";
+import { checkCheckoutServiceability } from "./checkout.serviceability";
 import { validate } from "../../middleware/validate";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { notifyOrderShipped } from "../email/order.emails";
@@ -9,12 +12,16 @@ import { env } from "../../config/env";
 import { checkShiprocketServiceability } from "./shiprocket.client";
 import { prepareShiprocketShipment } from "./shiprocket.fulfilment";
 import { createPrepaidShiprocketOrder } from "./shiprocket.create";
+import { quotePackedShipment, runShiprocketAction } from "./shiprocket.actions";
 import { canTransitionOrderStatus } from "../order/order.transitions";
 
 // Shipping is stored as data; carrier integration is a future provider
 // implementation (Shiprocket/Delhivery/etc.) and plugs into Shipment records.
 
 export const shippingRouter = Router();
+shippingRouter.post("/availability", requireAuth, apiLimiter(60000, 15), validate({ body: z.object({ pincode: z.string().regex(/^[1-9]\d{5}$/), cod: z.boolean().default(false) }) }), async (req, res) => {
+  res.json({ data: await checkCheckoutServiceability(await getOrCreateCart(req), req.body.pincode, req.body.cod) });
+});
 
 // Customer-facing tracking by order number (owner-scoped).
 shippingRouter.get(
@@ -195,7 +202,11 @@ adminShippingRouter.patch(
       widthCm: number;
       heightCm: number;
     };
-    const shipment = await prisma.shipment.findUnique({
+    const updated = await prisma.$transaction(async tx => {
+    const found = await tx.shipment.findUnique({ where: { id }, select: { orderId: true } });
+    if (!found) throw notFound("Shipment not found");
+    await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${found.orderId} FOR UPDATE`;
+    const shipment = await tx.shipment.findUnique({
       where: { id },
       include: { order: { include: { items: true } } },
     });
@@ -206,25 +217,20 @@ adminShippingRouter.patch(
         "This shipment is managed by another shipping provider.",
       );
     }
+    if (shipment.shiprocketCreateStatus !== "NOT_STARTED" || shipment.shiprocketShipmentId) {
+      throw conflict("SHIPMENT_PACKAGE_LOCKED", "Package measurements are locked after external creation starts.");
+    }
     const missingWeight = shipment.order.items.filter(
       (item) => item.unitWeightGrams == null,
     );
     if (missingWeight.length) {
-      return res.status(409).json({
-        code: "PRODUCT_WEIGHT_MISSING",
-        message:
-          "Add product weights to all products and create a new order before confirming parcel weight.",
-        items: missingWeight.map((item) => ({
-          productName: item.productName,
-          sku: item.sku,
-        })),
-      });
+      throw conflict("PRODUCT_WEIGHT_MISSING", "Add product weights to all products and create a new order before confirming parcel weight.");
     }
     const productWeightGrams = shipment.order.items.reduce(
       (total, item) => total + (item.unitWeightGrams ?? 0) * item.quantity,
       0,
     );
-    const updated = await prisma.shipment.update({
+    return tx.shipment.update({
       where: { id },
       data: {
         productWeightGrams,
@@ -235,6 +241,7 @@ adminShippingRouter.patch(
         heightCm: body.heightCm,
         packageVerifiedAt: new Date(),
       },
+    });
     });
     res.json({ data: updated });
   },
@@ -314,8 +321,8 @@ adminShippingRouter.post(
 
 
 // Explicit external write: creates a Shiprocket order for an eligible prepaid
-// shipment. COD is blocked in the service until partial-COD amount handling
-// has been confirmed. AWB assignment and pickup remain separate actions.
+// shipment. Partial COD is explicitly gated by configuration until verified.
+// AWB assignment and pickup remain separate actions.
 adminShippingRouter.post(
   "/shipping/orders/:orderNumber/shiprocket/create",
   validate({
@@ -330,3 +337,18 @@ adminShippingRouter.post(
     res.status(201).json({ data: result });
   },
 );
+
+adminShippingRouter.get("/shipments/:id/shiprocket/quotes", validate({ params: z.object({ id: z.string().min(10).max(40) }) }), async (req, res) => {
+  res.json({ data: await quotePackedShipment(String(req.params.id)) });
+});
+
+adminShippingRouter.post("/shipments/:id/shiprocket/action", validate({
+  params: z.object({ id: z.string().min(10).max(40) }),
+  body: z.discriminatedUnion("action", [
+    z.object({ action: z.literal("AWB"), courierId: z.number().int().positive() }),
+    z.object({ action: z.enum(["PICKUP", "LABEL", "MANIFEST"]) }),
+  ]),
+}), async (req, res) => {
+  const { action, courierId } = req.body;
+  res.json({ data: await runShiprocketAction(String(req.params.id), action, req.user!.sub, courierId) });
+});

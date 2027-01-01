@@ -467,10 +467,15 @@ model Shipment {
   shiprocketTrackingUrl       String?
   shiprocketPickupId          String?
   shiprocketPickupScheduledAt DateTime?
+  shiprocketPickupRequestedAt DateTime?
   shiprocketReference         String?                @unique
   shiprocketCreateStatus      ShiprocketCreateStatus @default(NOT_STARTED)
   shiprocketCreateAttemptedAt DateTime?
   shiprocketCreateError       String?
+  shiprocketAction            String?
+  shiprocketActionStatus      String?
+  shiprocketActionError       String?
+  shiprocketManifestUrl       String?
   providerStatus              String?
   lastTrackingSyncAt          DateTime?
   // Final parcel measurements, confirmed by the packing team.

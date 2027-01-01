@@ -1,6 +1,7 @@
 import { badRequest, notFound } from "../../lib/errors";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
+import type { RefundLookup } from "../payment/gateway.types";
 import { paymentService } from "../payment/payment.service";
 import { canTransitionOrderStatus } from "../order/order.transitions";
 
@@ -140,7 +141,7 @@ export const prepareReturnRefund = async (
     if (!request) throw notFound("Return request not found");
 
     if (request.status === "REFUND_PENDING" || request.status === "COMPLETED") {
-      if (!request.paymentRefund && !request.manualRefund) {
+      if (!request.paymentRefund && !request.manualRefund && request.refundAmountPaise !== 0) {
         throw badRequest(
           "Return is marked for refund but has no refund records",
         );
@@ -153,8 +154,9 @@ export const prepareReturnRefund = async (
     }
 
     assertPaise(request.refundAmountPaise, "Return refund amount");
-    if (request.refundAmountPaise <= 0) {
-      throw badRequest("Return refund amount must be greater than zero");
+    if (request.refundAmountPaise === 0) {
+      const completed = await tx.returnRequest.update({ where: { id: request.id }, data: { status: "COMPLETED" }, include: { paymentRefund: true, manualRefund: true } });
+      return getPlanResult(completed);
     }
 
     const order = request.order;
@@ -349,6 +351,12 @@ export const prepareReturnRefund = async (
       gatewayRefund: paymentRefund,
       manualRefund,
     };
+  }).then(async (result) => {
+    if (result.status === "COMPLETED" && result.totalRefundPaise === 0) {
+      const row = await prisma.returnRequest.findUniqueOrThrow({ where: { id: returnRequestId }, select: { orderId: true } });
+      await markOrderReturnedIfFullyReturned(row.orderId);
+    }
+    return result;
   });
 };
 
@@ -627,6 +635,18 @@ const applyGatewayResult = async (
   };
 };
 
+// Never trust an operator-entered provider refund ID without matching the original payment and amount.
+export const verifyProviderRefund = (refund: { payment: { provider: string; providerPaymentId: string | null }; amountPaise: number }, result: RefundLookup, expectedId: string) => {
+  if (result.providerRefundId !== expectedId) throw badRequest("Provider refund ID does not match.");
+  if (refund.payment.provider === "razorpay" &&
+      (!refund.payment.providerPaymentId || result.providerPaymentId !== refund.payment.providerPaymentId || result.amountPaise !== refund.amountPaise || result.currency !== "INR")) {
+    throw badRequest("Provider refund belongs to another payment or amount. Nothing was reconciled.");
+  }
+};
+const assertGatewayProvider = (provider: string) => {
+  if (provider !== paymentService.providerName()) throw badRequest("The active payment provider does not match the original payment.");
+};
+
 /** Submit one previously prepared gateway leg. Safe to call repeatedly. */
 export const processReturnGatewayRefund = async (returnRequestId: string) => {
   const refund = await prisma.paymentRefund.findUnique({
@@ -635,6 +655,7 @@ export const processReturnGatewayRefund = async (returnRequestId: string) => {
   });
   if (!refund) return { status: "NOT_REQUIRED" as const };
   if (refund.status === "PROCESSED") return { status: "PROCESSED" as const };
+  assertGatewayProvider(refund.payment.provider);
 
   if (refund.status === "PENDING" || refund.status === "UNKNOWN") {
     if (!refund.providerRefundId) {
@@ -723,7 +744,7 @@ export const processReturnGatewayRefund = async (returnRequestId: string) => {
 export const reconcileReturnGatewayRefund = async (returnRequestId: string) => {
   const refund = await prisma.paymentRefund.findUnique({
     where: { returnRequestId },
-    include: { returnRequest: true },
+    include: { returnRequest: true, payment: true },
   });
   if (!refund) return { status: "NOT_REQUIRED" as const };
   if (refund.status === "PROCESSED") return { status: "PROCESSED" as const };
@@ -735,7 +756,9 @@ export const reconcileReturnGatewayRefund = async (returnRequestId: string) => {
   }
 
   try {
+    assertGatewayProvider(refund.payment.provider);
     const result = await paymentService.fetchRefund(refund.providerRefundId);
+    verifyProviderRefund(refund, result, refund.providerRefundId);
     return applyGatewayResult(refund.id, result);
   } catch (error) {
     const message =
@@ -798,6 +821,9 @@ export const attachProviderRefundIdForReconciliation = async (
     );
   }
 
+  assertGatewayProvider(refund.payment.provider);
+  const existingResult = await paymentService.fetchRefund(normalizedId);
+  verifyProviderRefund(refund, existingResult, normalizedId);
   const attached = await prisma.paymentRefund.updateMany({
     where: {
       id: refund.id,
@@ -820,7 +846,7 @@ export const attachProviderRefundIdForReconciliation = async (
     }
   }
 
-  return reconcileReturnGatewayRefund(returnRequestId);
+  return applyGatewayResult(refund.id, existingResult);
 };
 
 /** Confirm a manual UPI/bank transfer only after the transfer has actually succeeded. */

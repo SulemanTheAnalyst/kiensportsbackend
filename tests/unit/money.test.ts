@@ -17,9 +17,9 @@ describe("money", () => {
     expect(() => rupeesToPaise(49.99)).toThrow();
   });
 
-  it("converts paise back to rupees (truncating)", () => {
+  it("converts paise back to rupees without losing precision", () => {
     expect(paiseToRupees(499900)).toBe(4999);
-    expect(paiseToRupees(9950)).toBe(99);
+    expect(paiseToRupees(9950)).toBe(99.5);
   });
 
   it("round-trips frontend prices exactly", () => {

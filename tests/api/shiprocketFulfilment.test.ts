@@ -357,6 +357,40 @@ describe("Shiprocket fulfilment preparation", () => {
     expect(shipments[0].provider).toBe("SHIPROCKET");
   });
 
+  it("creates a prepaid shipment and performs explicit AWB and pickup with mocked Shiprocket responses", async () => {
+    const { order, orderNumber } = await placeOrder("CARD");
+    await markOnlinePaymentAsCaptured(order);
+    const prepared = await prepare(orderNumber);
+    expect(prepared.status).toBe(200);
+    const id = prepared.body.data.shipment.id;
+    const packed = await request(app).patch(`/api/v1/admin/shipments/${id}/package`).set("Authorization", `Bearer ${adminTokenValue}`).send({ packagingWeightGrams: 100, lengthCm: 25, widthCm: 20, heightCm: 15 });
+    expect(packed.status).toBe(200);
+    const client = await import("../../src/modules/shipping/shiprocket.client");
+    const create = vi.spyOn(client, "createShiprocketOrder").mockResolvedValue({ order_id: 100123, shipment_id: 200123, status: "NEW" });
+    const quote = vi.spyOn(client, "checkShiprocketServiceability").mockResolvedValue({ data: { available_courier_companies: [{ courier_company_id: 12, courier_name: "Mock Courier", rate: 55.5 }] } });
+    const operation = vi.spyOn(client, "shiprocketRequest");
+    try {
+      const created = await request(app).post(`/api/v1/admin/shipping/orders/${orderNumber}/shiprocket/create`).set("Authorization", `Bearer ${adminTokenValue}`);
+      expect(created.status).toBe(201);
+      expect(create).toHaveBeenCalledTimes(1);
+      const payload = create.mock.calls[0][0];
+      expect(payload.sub_total).toBe(1999);
+      const action = (body: object) => request(app).post(`/api/v1/admin/shipments/${id}/shiprocket/action`).set("Authorization", `Bearer ${adminTokenValue}`).send(body);
+      operation.mockResolvedValueOnce({ awb_assign_status: 1, response: { data: { awb_code: "MOCKAWB", shipment_id: 200123, courier_company_id: 12, courier_name: "Mock Courier" } } });
+      const awb = await action({ action: "AWB", courierId: 12 });
+      expect(awb.status).toBe(200);
+      expect(awb.body.data.shiprocketAwbCode).toBe("MOCKAWB");
+      expect((await action({ action: "AWB", courierId: 12 })).status).toBe(400);
+      operation.mockResolvedValueOnce({ pickup_status: 1, response: { pickup_token_number: "TEST-PICKUP" } });
+      expect((await action({ action: "PICKUP" })).status).toBe(200);
+      operation.mockRejectedValueOnce(new Error("provider timeout"));
+      expect((await action({ action: "LABEL" })).status).toBe(409);
+      expect((await action({ action: "LABEL" })).status).toBe(409);
+      expect((await getShipment(order.id)).shiprocketActionStatus).toBe("UNKNOWN");
+      expect(operation).toHaveBeenCalledTimes(3);
+    } finally { create.mockRestore(); quote.mockRestore(); operation.mockRestore(); }
+  });
+
   it("rejects a PAID order without a verified captured prepaid payment", async () => {
     const { order, orderNumber } = await placeOrder("CARD");
 

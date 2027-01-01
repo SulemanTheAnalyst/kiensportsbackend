@@ -20,6 +20,14 @@ export interface WebhookEvent {
   raw: unknown;
 }
 
+export interface RefundLookup {
+  status: string;
+  providerRefundId: string;
+  providerPaymentId?: string;
+  amountPaise?: number;
+  currency?: string;
+}
+
 export interface PaymentGateway {
   name: string;
   supports(method: PaymentMethod): boolean;
@@ -41,7 +49,7 @@ export interface PaymentGateway {
 
   fetchRefund(
     providerRefundId: string,
-  ): Promise<{ status: string; providerRefundId: string }>;
+  ): Promise<RefundLookup>;
 }
 
 // An order carrying its payment records - the minimum createOrder + session
