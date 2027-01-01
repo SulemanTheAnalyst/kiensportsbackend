@@ -111,7 +111,7 @@ couponRouter.post(
       {
         const ineligible = await checkCustomerEligibility(prisma, coupon, {
           userId: user.id,
-          email: (req.body.email ?? user.email).toLowerCase(),
+          email: (req.body.email ?? user.email ?? "").toLowerCase(),
         });
         if (ineligible) throw evaluationToApiError(ineligible);
       }

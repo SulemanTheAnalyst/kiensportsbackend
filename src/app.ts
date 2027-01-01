@@ -11,6 +11,8 @@ import {
 import { requestTiming } from "./middleware/requestTiming";
 import { catalogRouter } from "./modules/catalog/catalog.routes";
 import { authRouter } from "./modules/auth/auth.routes";
+import { connectRouter } from "./modules/reviews/connect.routes";
+import { otpEnabled, otpReady } from "./modules/otp/otp.service";
 import { accountRouter } from "./modules/account/account.routes";
 import { cartRouter } from "./modules/cart/cart.routes";
 import {
@@ -93,6 +95,7 @@ export const createApp = (): Express => {
       data: {
         status: "ok",
         email: { sendingConfigured: emailStatus().sendingConfigured },
+        otp: { enabled: otpEnabled(), configured: otpReady() },
         storage: { configured: imageStorageConfigured(), provider: "r2" },
       },
     }),
@@ -100,6 +103,7 @@ export const createApp = (): Express => {
 
   // Public + customer
   api.use("/auth", authRouter);
+  api.use("/connect", connectRouter);
   api.use("/account", accountRouter);
   api.use("/cart", cartRouter);
   api.use(catalogRouter); // /products, /categories, /collections, /search

@@ -104,7 +104,7 @@ adminReviewsRouter.get("/reviews", async (req, res) => {
     where: { moderationStatus: status },
     include: {
       product: { select: { name: true, slug: true } },
-      user: { select: { email: true } },
+      user: { select: { email: true, phone: true, firstName: true } },
     },
     orderBy: { createdAt: "desc" },
   });

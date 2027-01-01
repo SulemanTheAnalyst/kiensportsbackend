@@ -29,6 +29,7 @@ export const register = async (input: {
   firstName: string;
   lastName: string;
   phone?: string;
+  emailVerified?: boolean;
 }) => {
   const email = input.email.toLowerCase();
   const existing = await prisma.user.findUnique({ where: { email } });
@@ -41,6 +42,7 @@ export const register = async (input: {
       firstName: input.firstName,
       lastName: input.lastName,
       phone: input.phone,
+      ...(input.emailVerified ? { emailVerifiedAt: new Date() } : {}),
       roles: {
         create: {
           role: {
@@ -90,14 +92,14 @@ export const login = async (email: string, password: string) => {
   return user;
 };
 
-export const issueTokens = async (userId: string, roles: string[]) => {
+export const issueTokens = async (userId: string, roles: string[], customerOtpOnly = false) => {
   const accessToken = signAccess(userId, roles);
   const refreshToken = randomToken(48);
   const expiresAt = new Date(
     Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 86400_000,
   );
   await prisma.refreshToken.create({
-    data: { userId, tokenHash: hashRefreshToken(refreshToken), expiresAt },
+    data: { userId, tokenHash: hashRefreshToken(refreshToken), expiresAt, customerOtpOnly },
   });
   return { accessToken, refreshToken };
 };
@@ -115,7 +117,7 @@ export const rotateRefreshToken = async (presented: string) => {
     include: { user: { include: { roles: { include: { role: true } } } } },
     where: { tokenHash },
   });
-  if (!stored) throw unauthorized("Invalid refresh token");
+  if (!stored || !stored.user.isActive) throw unauthorized("Invalid refresh token");
   if (stored.revokedAt || stored.expiresAt < new Date()) {
     // Reuse detected: revoke all of the user's tokens.
     await prisma.refreshToken.updateMany({
@@ -124,10 +126,9 @@ export const rotateRefreshToken = async (presented: string) => {
     });
     throw unauthorized("Refresh token reuse detected. Please log in again.");
   }
-  const { accessToken, refreshToken } = await issueTokens(
-    stored.userId,
-    stored.user.roles.map((r) => r.role.name),
-  );
+  const roles = stored.user.roles.map(r => r.role.name);
+  if (stored.customerOtpOnly && (roles.includes("ADMIN") || !roles.includes("CUSTOMER"))) throw unauthorized("Please sign in again.");
+  const { accessToken, refreshToken } = await issueTokens(stored.userId, roles, stored.customerOtpOnly);
   await prisma.refreshToken.update({
     where: { id: stored.id },
     data: { revokedAt: new Date(), replacedBy: hashRefreshToken(refreshToken) },

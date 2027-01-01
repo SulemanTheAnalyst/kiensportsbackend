@@ -24,6 +24,7 @@ accountRouter.get("/", async (req, res) => {
       firstName: user.firstName,
       lastName: user.lastName,
       phone: user.phone,
+      verifiedPhone: user.verifiedPhone,
       emailVerified: !!user.emailVerifiedAt,
       roles: user.roles.map((r) => r.role.name),
       createdAt: user.createdAt,
