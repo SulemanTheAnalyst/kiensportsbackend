@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { z } from "zod";
 import {
   Prisma,
   ProductStatus,
@@ -13,7 +14,9 @@ import {
 import { prisma } from "../../lib/prisma";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { paiseToRupees } from "../../lib/money";
-import { notFound } from "../../lib/errors";
+import { conflict, notFound } from "../../lib/errors";
+import { audit } from "../../lib/audit";
+import { validate } from "../../middleware/validate";
 
 type FullProduct = Product & {
   category: Category;
@@ -103,8 +106,8 @@ const fullInclude = {
  *
  * The original GET /admin/products returns a compact summary without search.
  * This endpoint returns the full product record (images, features, variants
- * with inventory) so the admin edit forms work from real data. Read-only;
- * all writes continue to go through the audited routes in admin.routes.ts.
+ * with inventory) so the admin edit forms work from real data. Taxonomy
+ * creation below is audited just like product writes in admin.routes.ts.
  * ADMIN role enforced server-side below.
  */
 export const adminCatalogRouter = Router();
@@ -168,3 +171,59 @@ adminCatalogRouter.get("/catalog/products/:productId", async (req, res) => {
   if (!product) throw notFound("Product not found");
   res.json({ data: toAdminProduct(product) });
 });
+
+const taxonomySchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  slug: z.string().trim().min(2).max(60).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  description: z.string().trim().max(1000).default(""),
+}).strict();
+
+const categorySchema = taxonomySchema.extend({
+  world: z.enum(["sport", "lifestyle"]),
+});
+
+adminCatalogRouter.post(
+  "/catalog/categories",
+  validate({ body: categorySchema }),
+  async (req, res) => {
+    const body = req.body as z.infer<typeof categorySchema>;
+    let category: Category;
+    try {
+      category = await prisma.category.create({ data: body });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+        throw conflict("CATEGORY_SLUG_EXISTS", "A category with this slug already exists.");
+      }
+      throw err;
+    }
+    await audit(req.user!.sub, "CATEGORY_CREATED", "Category", category.id, body, req.ip);
+    res.status(201).json({
+      data: {
+        name: category.name,
+        slug: category.slug,
+        world: category.world,
+        description: category.description,
+        hasProducts: false,
+      },
+    });
+  },
+);
+
+adminCatalogRouter.post(
+  "/catalog/collections",
+  validate({ body: taxonomySchema }),
+  async (req, res) => {
+    const body = req.body as z.infer<typeof taxonomySchema>;
+    let collection: Collection;
+    try {
+      collection = await prisma.collection.create({ data: body });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+        throw conflict("COLLECTION_SLUG_EXISTS", "A collection with this slug already exists.");
+      }
+      throw err;
+    }
+    await audit(req.user!.sub, "COLLECTION_CREATED", "Collection", collection.id, body, req.ip);
+    res.status(201).json({ data: { ...collection, productCount: 0 } });
+  },
+);
