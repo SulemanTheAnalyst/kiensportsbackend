@@ -75,6 +75,8 @@ const productBodySchema = z.object({
   isBestSeller: z.boolean().default(false),
   dimensions: z.string().max(120).optional().nullable(),
   weightGrams: z.number().int().positive().optional().nullable(),
+  hsnCode: z.string().regex(/^(?:\d{4}|\d{6}|\d{8})$/).optional().nullable(),
+  gstRateBps: z.number().int().min(1).max(10000).optional().nullable(),
   lengthCm: z.number().positive().max(1000).optional().nullable(),
   widthCm: z.number().positive().max(1000).optional().nullable(),
   heightCm: z.number().positive().max(1000).optional().nullable(),
@@ -197,6 +199,8 @@ adminRouter.post(
           isBestSeller: body.isBestSeller,
           dimensions: body.dimensions ?? null,
           weightGrams: body.weightGrams ?? null,
+          hsnCode: body.hsnCode ?? null,
+          gstRateBps: body.gstRateBps ?? null,
           lengthCm: body.lengthCm ?? null,
           widthCm: body.widthCm ?? null,
           heightCm: body.heightCm ?? null,
@@ -347,6 +351,8 @@ adminRouter.patch(
       data.dimensions = body.dimensions ?? null;
     if (body.weightGrams !== undefined)
       data.weightGrams = body.weightGrams ?? null;
+    if (body.hsnCode !== undefined) data.hsnCode = body.hsnCode ?? null;
+    if (body.gstRateBps !== undefined) data.gstRateBps = body.gstRateBps ?? null;
     if (body.lengthCm !== undefined) data.lengthCm = body.lengthCm ?? null;
     if (body.widthCm !== undefined) data.widthCm = body.widthCm ?? null;
     if (body.heightCm !== undefined) data.heightCm = body.heightCm ?? null;

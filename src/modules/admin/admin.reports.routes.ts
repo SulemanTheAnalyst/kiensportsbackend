@@ -217,6 +217,7 @@ adminReportsRouter.get("/orders/:orderNumber", async (req, res) => {
       shipments: true,
       statusEvents: { orderBy: { createdAt: "desc" } },
       returnRequests: { include: { refunds: true } },
+      taxInvoice: true,
       user: {
         select: { id: true, email: true, firstName: true, lastName: true },
       },

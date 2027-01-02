@@ -140,6 +140,8 @@ export const createOrder = async (
           unitPricePaise,
           lineTotalPaise: unitPricePaise * item.quantity,
           unitWeightGrams: item.variant.product.weightGrams,
+          hsnCode: item.variant.product.hsnCode,
+          gstRateBps: item.variant.product.gstRateBps,
           unitLengthCm: item.variant.product.lengthCm,
           unitWidthCm: item.variant.product.widthCm,
           unitHeightCm: item.variant.product.heightCm,

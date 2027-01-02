@@ -45,6 +45,8 @@ const toAdminProduct = (p: FullProduct) => ({
   isBestSeller: p.isBestSeller,
   dimensions: p.dimensions,
   weightGrams: p.weightGrams,
+  hsnCode: p.hsnCode,
+  gstRateBps: p.gstRateBps,
   lengthCm: p.lengthCm?.toNumber() ?? null,
   widthCm: p.widthCm?.toNumber() ?? null,
   heightCm: p.heightCm?.toNumber() ?? null,
