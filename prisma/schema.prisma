@@ -145,6 +145,9 @@ model Product {
   isBestSeller     Boolean       @default(false)
   dimensions       String?
   weightGrams      Int?
+  // Verified tax defaults; nullable until configured by the business.
+  hsnCode          String?
+  gstRateBps       Int?
   lengthCm         Decimal?      @db.Decimal(8, 2)
   widthCm          Decimal?      @db.Decimal(8, 2)
   heightCm         Decimal?      @db.Decimal(8, 2)
@@ -326,6 +329,7 @@ model Order {
   codBalancePaise Int            @default(0)
   shippingAddress Json // immutable snapshot of the address
   codCollection   CodCollection?
+  taxInvoice      TaxInvoice?
   placedAt        DateTime?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
@@ -361,6 +365,8 @@ model OrderItem {
   lineTotalPaise  Int
   // Immutable shipping-specification snapshot captured at checkout.
   unitWeightGrams Int?
+  hsnCode         String?
+  gstRateBps      Int?
   unitLengthCm    Decimal? @db.Decimal(8, 2)
   unitWidthCm     Decimal? @db.Decimal(8, 2)
   unitHeightCm    Decimal? @db.Decimal(8, 2)
@@ -815,4 +821,20 @@ model OtpGrant {
   createdAt  DateTime  @default(now())
 
   @@index([expiresAt])
+}
+
+ // Immutable B2C tax invoice, issued once after explicit admin confirmation.
+ // The JSON is a snapshot of seller, buyer, taxable values and payment split.
+model TaxInvoice {
+  id             String   @id @default(cuid())
+  orderId        String   @unique
+  invoiceNumber  String   @unique
+  financialYear  String
+  sequence       Int
+  issuedAt       DateTime @default(now())
+  issuedBy       String
+  snapshot       Json
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@unique([financialYear, sequence])
 }

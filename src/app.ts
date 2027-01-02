@@ -43,6 +43,7 @@ import { adminRouter } from "./modules/admin/admin.routes";
 import { adminCouponRouter } from "./modules/coupon/admin.coupon.routes";
 import { adminSettingsRouter } from "./modules/settings/admin.settings.routes";
 import { couponRouter } from "./modules/coupon/coupon.routes";
+import { adminInvoiceRouter } from "./modules/invoice/invoice.routes";
 import { adminReportsRouter } from "./modules/admin/admin.reports.routes";
 import { adminCatalogRouter } from "./modules/admin/admin.catalog.routes";
 import { adminImagesRouter } from "./modules/admin/admin.images.routes";
@@ -136,6 +137,7 @@ export const createApp = (): Express => {
     adminNewsletterRouter,
     adminContactRouter,
     adminReportsRouter,
+    adminInvoiceRouter,
     adminCatalogRouter,
   );
   // These routers declare their own sub-path routes ('/', '/:id', ...) and
