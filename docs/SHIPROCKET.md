@@ -41,8 +41,20 @@ frontend.
 - `SHIPROCKET_PACKAGE_WEIGHT`, `SHIPROCKET_PACKAGE_LENGTH`,
   `SHIPROCKET_PACKAGE_BREADTH`, `SHIPROCKET_PACKAGE_HEIGHT`: provisional
   package defaults.
-- `SHIPROCKET_WEBHOOK_TOKEN`: reserved for webhook authentication; no webhook
-  route is enabled by this change.
+- `SHIPROCKET_WEBHOOK_TOKEN`: shared secret for tracking webhook authentication.
+  Configure the same secret in the provider dashboard; do not include it in
+  the callback URL or expose it to the frontend.
+
+## Tracking webhook
+
+- Canonical callback: `POST /api/v1/webhooks/carrier-updates`.
+- Legacy compatibility: `POST /api/v1/webhooks/carrier-updates/carrier-updates`.
+  Keep existing configurations working, but prefer the canonical URL for new setups.
+- Both paths require the exact `x-api-key` value configured in
+  `SHIPROCKET_WEBHOOK_TOKEN`. Missing or invalid credentials return 401; a
+  missing backend token returns 503. Authenticated malformed payloads return 400.
+- Tracking events are matched to shipments by AWB. Unknown or ambiguous AWBs
+  are acknowledged without updating an order.
 
 ## Database
 
@@ -50,9 +62,11 @@ Run `npx prisma migrate deploy` only after reviewing and approving the new
 migration in the target environment. Then regenerate the Prisma client as part
 of the normal deployment/build process.
 
-## Not implemented yet
+## Fulfilment launch checks
 
-This change does not perform Shiprocket order creation, AWB assignment,
-label/manifest generation, pickup scheduling, tracking synchronization, or
-webhook processing. Those are separate external side-effect actions and need
-their own idempotency, state validation, audit logging, and retry rules.
+The newer fulfilment workflow supports external order creation, packed-parcel
+quotes, AWB assignment, label/manifest generation, pickup requests and
+tracking webhooks. See [Commerce launch checks](launch-commerce-workflows.md)
+for live verification, partial COD safeguards and manual recovery limitations.
+Do not enable partial COD until the provider's actual collectible amount has
+been checked against KIEN's saved outstanding balance.
