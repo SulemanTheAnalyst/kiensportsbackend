@@ -150,7 +150,9 @@ const transitionOrderForTracking = async (
   return { applied: true, transitionedToShipped };
 };
 
-shiprocketWebhookRouter.post("/carrier-updates", async (req, res, next) => {
+// Mounted at /webhooks/carrier-updates. The root is canonical; retain the
+// previously exposed duplicated path for existing provider configurations.
+shiprocketWebhookRouter.post(["/", "/carrier-updates"], async (req, res, next) => {
   try {
     const configuredToken = env.SHIPROCKET_WEBHOOK_TOKEN;
     if (!configuredToken) {
